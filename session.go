@@ -87,23 +87,62 @@ func (session *Session) Notes(callContext context.Context, last int) ([]Message,
 	if last <= 0 {
 		return nil, errors.New("botkit: Notes needs a count above 0")
 	}
+	var wanted int = min(last, largestHistory)
+	var noteCount func([]historyMessage) int = func(read []historyMessage) int {
+		var count int
+		var each historyMessage
+		for _, each = range read {
+			if isNote(each) {
+				count++
+			}
+		}
+		return count
+	}
+	var enough func([]historyMessage) bool = func(read []historyMessage) bool {
+		return noteCount(read) >= wanted
+	}
 	var read []historyMessage
 	var err error
-	// one more, as botkit's own record may be among them
-	if read, err = session.bot.TracesFrom(callContext, session.account, session.self, min(last, largestHistory)+1); err != nil {
+	// botkit's own records of the person's data may be among the latest
+	// traces, so as many as are wanted may hold fewer notes: tracesBack
+	// reads on until they hold enough
+	if read, err = tracesBack(callContext, session.bot, session.account, session.self, wanted, enough); err != nil {
 		return nil, err
 	}
-	var notes []Message = make([]Message, 0, len(read))
+	var notes []Message = make([]Message, 0, wanted)
 	var each historyMessage
 	for _, each = range read {
-		if strings.HasPrefix(each.Text, noteTracePrefix) {
+		if isNote(each) {
 			notes = append(notes, Message{Hash: each.Hash, From: each.From, Type: MessageNote, Text: strings.TrimPrefix(each.Text, noteTracePrefix)})
 		}
 	}
-	if len(notes) > min(last, largestHistory) {
-		notes = notes[len(notes)-min(last, largestHistory):]
+	if len(notes) > wanted {
+		notes = notes[len(notes)-wanted:]
 	}
 	return notes, nil
+}
+
+// isNote is whether trace is a note kept with Note, not deleted.
+func isNote(trace historyMessage) bool {
+	return !trace.Deleted && strings.HasPrefix(trace.Text, noteTracePrefix)
+}
+
+// tracesBack reads the bot's traces in its direct chat with person from
+// the newest back: count of them, then four times as many each time,
+// until enough says what was read is enough or the chat holds no more.
+// What it gives is oldest first, deleted ones among them.
+func tracesBack(callContext context.Context, bot botAccount, person string, self string, count int, enough func([]historyMessage) bool) ([]historyMessage, error) {
+	for {
+		var read []historyMessage
+		var err error
+		if read, err = bot.TracesFrom(callContext, person, self, count); err != nil {
+			return nil, err
+		}
+		if len(read) < count || enough(read) {
+			return read, nil
+		}
+		count *= 4
+	}
 }
 
 // CallCapability calls one of the person's app's capabilities, with

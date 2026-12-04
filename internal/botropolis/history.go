@@ -17,8 +17,8 @@ var errAHistoryLine error = errors.New("botropolis history printed a line that i
 
 // The message types a chat's history holds that botkit reads; every
 // other, such as a call, is passed over. A trace is read only as the
-// bot's own: botkit's record of a person's data (FirstTraceFrom) and the
-// provider's notes (TracesFrom).
+// bot's own: botkit's records of a person's data and the provider's notes
+// (TracesFrom).
 const (
 	MessageText     string = "text"
 	MessageQuestion string = "question"
@@ -102,25 +102,12 @@ const chatTypes string = MessageText + "," + MessageQuestion + "," + MessageAnsw
 // noTokenBudget is a token budget no chat reaches.
 const noTokenBudget int = 1 << 40
 
-// FirstTraceFrom is the oldest trace author wrote in the profile's direct
-// chat with person, and whether there is one (`--limit 1`, oldest
-// first); what `history` gives is checked again to be author's trace,
-// not deleted.
-func (commandLine BotropolisCommandLine) FirstTraceFrom(callContext context.Context, person string, author string) (HistoryMessage, bool, error) {
-	var messages []HistoryMessage
-	var err error
-	if messages, err = commandLine.history(callContext, "history", person, "--type", MessageTrace, "--from", author, "--limit", "1", "--max-tokens", strconv.Itoa(noTokenBudget)); err != nil {
-		return HistoryMessage{}, false, err
-	}
-	if len(messages) == 0 || messages[0].From != author || messages[0].Type != MessageTrace || messages[0].Deleted {
-		return HistoryMessage{}, false, nil
-	}
-	return messages[0], true, nil
-}
-
 // TracesFrom are the latest count traces author wrote in the profile's
-// direct chat with person, oldest first; what `history` gives is checked
-// again, each one not author's trace, or deleted, left out.
+// direct chat with person, oldest first, deleted ones among them, so a
+// caller can tell a chat that has no more from one whose latest were
+// deleted; read from the chat's end alone (`--last`), so the cost is the
+// count, not the chat's length. What `history` gives is checked again,
+// each one not author's trace left out.
 func (commandLine BotropolisCommandLine) TracesFrom(callContext context.Context, person string, author string, count int) ([]HistoryMessage, error) {
 	var messages []HistoryMessage
 	var err error
@@ -130,7 +117,7 @@ func (commandLine BotropolisCommandLine) TracesFrom(callContext context.Context,
 	var traces []HistoryMessage
 	var each HistoryMessage
 	for _, each = range messages {
-		if each.From == author && each.Type == MessageTrace && !each.Deleted {
+		if each.From == author && each.Type == MessageTrace {
 			traces = append(traces, each)
 		}
 	}

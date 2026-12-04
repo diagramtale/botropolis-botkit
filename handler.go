@@ -63,8 +63,9 @@ const (
 	MessageNote string = "note"
 )
 
-// Message is one thing the person wrote, or a result of a call made on
-// their app, in their direct chat with the bot.
+// Message is one thing in the person's direct chat with the bot: what
+// they wrote, a result of a call made on their app, what History reads,
+// or a note the bot kept, as Notes reads it.
 type Message struct {
 	// Hash names the message; empty for a capability's result.
 	Hash string

@@ -126,26 +126,15 @@ func (bot *account) Latest(_ context.Context, person string, count int) ([]botro
 	return messages, nil
 }
 
-// FirstTraceFrom is the chat's oldest trace, unless it fails.
-func (bot *account) FirstTraceFrom(_ context.Context, person string, author string) (botropolis.HistoryMessage, bool, error) {
-	bot.lock.Lock()
-	defer bot.lock.Unlock()
-	if bot.failing("read trace") {
-		return botropolis.HistoryMessage{}, false, errors.New("history failed")
-	}
-	var kept []string = bot.traces[person]
-	if author != botAccountIdentifier || len(kept) == 0 {
-		return botropolis.HistoryMessage{}, false, nil
-	}
-	return botropolis.HistoryMessage{From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[0]}, true, nil
-}
-
 // TracesFrom are the chat's latest count traces, oldest first, each
-// hashed by its place.
+// hashed by its place, unless it fails.
 func (bot *account) TracesFrom(_ context.Context, person string, author string, count int) ([]botropolis.HistoryMessage, error) {
 	bot.lock.Lock()
 	defer bot.lock.Unlock()
 	bot.tracesRead = append(bot.tracesRead, count)
+	if bot.failing("read trace") {
+		return nil, errors.New("history failed")
+	}
 	if author != botAccountIdentifier {
 		return nil, nil
 	}

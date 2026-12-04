@@ -7,6 +7,7 @@ package botkit
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,8 +18,8 @@ import (
 )
 
 // dataTracePrefix starts the hidden trace keeping a person's data in
-// their chat with the bot: the bot's first trace in that chat, written
-// before the Handler is told the person was admitted, so before any note.
+// their chat with the bot, written each time they are let in, before the
+// Handler is told: the newest is the one read.
 const dataTracePrefix string = "botkit-data "
 
 // noteTracePrefix starts each hidden trace a provider keeps with
@@ -239,10 +240,11 @@ func (kit *Kit) awaitCache(callContext context.Context, account string) {
 // dataOf is the person's data: kept in memory once read; on their adding
 // the bot, what Validate gave, kept from their pass or handed back by
 // their app's bot provider data cache, written into their chat as a
-// hidden trace so a restart finds it; otherwise read from that trace, the
-// bot's first in the chat, so the notes written after it never hide it. A
-// write or read that fails is tried again until it is done; an error
-// only when callContext ends first.
+// hidden trace so a restart finds it, even when Validate gave none, so a
+// person let in again while their chat survives never gets their earlier
+// data; otherwise read from the newest such trace (dataBack). A write or
+// read that fails is tried again until it is done; an error only when
+// callContext ends first.
 func (kit *Kit) dataOf(callContext context.Context, account string, admitted bool) (json.RawMessage, error) {
 	if admitted && kit.config.LandingPage != "" {
 		kit.lock.Lock()
@@ -264,13 +266,11 @@ func (kit *Kit) dataOf(callContext context.Context, account string, admitted boo
 	kit.lock.Unlock()
 	var err error
 	if admitted && isHeld {
-		if len(held.data) > 0 {
-			var keep func(context.Context) error = func(tryContext context.Context) error {
-				return kit.bot.SendHiddenTrace(tryContext, account, dataTracePrefix+string(held.data))
-			}
-			if err = kit.untilDone(callContext, account, "keeping a person's data in their chat", keep); err != nil {
-				return nil, err
-			}
+		var keep func(context.Context) error = func(tryContext context.Context) error {
+			return kit.bot.SendHiddenTrace(tryContext, account, dataTracePrefix+string(held.data))
+		}
+		if err = kit.untilDone(callContext, account, "keeping a person's data in their chat", keep); err != nil {
+			return nil, err
 		}
 		kit.lock.Lock()
 		delete(kit.pending, account)
@@ -281,24 +281,53 @@ func (kit *Kit) dataOf(callContext context.Context, account string, admitted boo
 	if have {
 		return read.data, nil
 	}
-	var trace botropolis.HistoryMessage
-	var found bool
+	var data json.RawMessage
 	var readTrace func(context.Context) error = func(tryContext context.Context) error {
 		var readError error
-		trace, found, readError = kit.bot.FirstTraceFrom(tryContext, account, self)
+		data, readError = dataBack(tryContext, kit.bot, account, self)
 		return readError
 	}
 	if err = kit.untilDone(callContext, account, "reading a person's data", readTrace); err != nil {
 		return nil, err
 	}
-	var data json.RawMessage
-	if found && strings.HasPrefix(trace.Text, dataTracePrefix) && json.Valid([]byte(strings.TrimPrefix(trace.Text, dataTracePrefix))) {
-		data = json.RawMessage(strings.TrimPrefix(trace.Text, dataTracePrefix))
-	}
 	kit.lock.Lock()
 	kit.data[account] = known{data: data}
 	kit.lock.Unlock()
 	return data, nil
+}
+
+// firstDataRead is how many of the bot's traces dataBack reads first.
+const firstDataRead int = 64
+
+// dataBack is the person's data as botkit's newest record of it in the
+// bot's direct chat with them holds it: none when there is no record, or
+// it holds none or what is not JSON. The bot's traces are read from the
+// newest back (tracesBack), so the read costs as many traces as were
+// written after the record: the notes kept since the person was let in.
+func dataBack(callContext context.Context, bot botAccount, person string, self string) (json.RawMessage, error) {
+	var isRecord func(historyMessage) bool = func(trace historyMessage) bool {
+		return !trace.Deleted && strings.HasPrefix(trace.Text, dataTracePrefix)
+	}
+	var hasRecord func([]historyMessage) bool = func(read []historyMessage) bool {
+		return slices.ContainsFunc(read, isRecord)
+	}
+	var read []historyMessage
+	var err error
+	if read, err = tracesBack(callContext, bot, person, self, firstDataRead, hasRecord); err != nil {
+		return nil, err
+	}
+	var index int
+	for index = len(read) - 1; index >= 0; index-- {
+		if !isRecord(read[index]) {
+			continue
+		}
+		var held string = strings.TrimPrefix(read[index].Text, dataTracePrefix)
+		if held == "" || !json.Valid([]byte(held)) {
+			return nil, nil
+		}
+		return json.RawMessage(held), nil
+	}
+	return nil, nil
 }
 
 // untilDone runs try until it succeeds, after a growing wait each time it
