@@ -972,6 +972,25 @@ func TestNotesReadPastBotkitsRecords(test *testing.T) {
 	}
 }
 
+// TestNotesAndDataSkipTheProvidersOwnTraces mixes into alice's chat a
+// trace of the provider's own with neither prefix, as onboarding-bot's
+// welcome record, written after her data's record and among her notes:
+// Notes gives the notes alone, and her data is still the record's.
+func TestNotesAndDataSkipTheProvidersOwnTraces(test *testing.T) {
+	var bot *account = newAccount()
+	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`, noteTracePrefix + "one", `{"welcome":true}`, noteTracePrefix + "two"}
+	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
+	var notes []Message
+	var err error
+	if notes, err = personal.Notes(context.Background(), 3); err != nil || len(notes) != 2 || notes[0].Text != "one" || notes[1].Text != "two" {
+		test.Fatalf("notes %+v, %v", notes, err)
+	}
+	var data json.RawMessage
+	if data, err = dataBack(context.Background(), bot, alice, botAccountIdentifier); err != nil || string(data) != `{"user":9}` {
+		test.Errorf("data %s, %v", data, err)
+	}
+}
+
 // TestNotesStopAtAShortRead has alice's chat hold one trace, botkit's
 // record of her data: asked for 2, Notes reads 2, gets 1, short by one,
 // so the chat holds no more and it reads no further.

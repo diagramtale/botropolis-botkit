@@ -237,16 +237,16 @@ func (kit *Kit) awaitCache(callContext context.Context, account string) {
 	}
 }
 
-// dataOf is the person's data: kept in memory once read; on their adding
-// the bot, what Validate gave, kept from their pass or handed back by
-// their app's bot provider data cache, written into their chat as a
+// dataOf is the person's data: kept in memory once read; on their
+// adding the bot, what Validate gave, kept from their pass or handed back
+// by their app's bot provider data cache, written into their chat as a
 // hidden trace so a restart finds it, even when Validate gave none, so a
-// person let in again while their chat survives does not get their earlier
-// data, unless botkit restarted with no data to hand it back (nothing is
-// written then, so their earlier record is read; botkit-design.md);
-// otherwise read from the newest such trace (dataBack). A write or
-// read that fails is tried again until it is done; an error only when
-// callContext ends first.
+// person let in again while their chat survives does not get their
+// earlier data, unless botkit restarted with no data to hand it back
+// (nothing is written then, so their earlier record is read;
+// botkit-design.md); otherwise read from the newest such trace
+// (dataBack). A write or read that fails is tried again until it is
+// done; an error only when callContext ends first.
 func (kit *Kit) dataOf(callContext context.Context, account string, admitted bool) (json.RawMessage, error) {
 	if admitted && kit.config.LandingPage != "" {
 		kit.lock.Lock()
