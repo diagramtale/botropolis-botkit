@@ -197,7 +197,8 @@ What it is: everything between "both valid" and the first message.
   `Data()`. The provider keys its own records by the account ID
   `Validate` was given, the one `Removed` names.
 - `kit.Run(ctx)`: makes or finds the bot's account and profile, and keeps
-  it online (`listen`). A `listen` or `inbox --follow` that ends is
+  it online (`listen`). **Proposed** by onboarding-bot-100 (2026-12-04),
+  put to the requester: a `listen` or `inbox --follow` that ends is
   started again after 5 seconds, each end logged at Error to
   `Config.Log`, botkit's one way to tell the provider of a failure it
   recovers from itself.
@@ -256,7 +257,8 @@ type Handler interface {
 - No event is lost: the done position moves past an event only once it
   is handled (a failed move tried again), and an inbox line botkit
   cannot read, or one past 16 MiB, ends `inbox --follow`, which starts
-  again after the done position, rather than being skipped. Such a line
+  again after the done position, rather than being skipped. **Proposed**
+  by onboarding-bot-100 (2026-12-04), put to the requester: such a line
   holds the inbox where it is, and botkit reports it each time it is met.
 - Tested: two people writing at once, each session sees only its own
   messages and history, and model output naming another account cannot
