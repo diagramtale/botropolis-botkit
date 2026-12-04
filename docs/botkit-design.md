@@ -261,13 +261,13 @@ type Handler interface {
   position, rather than being skipped. An event past 16 MiB (a person
   can send one, as Botropolis takes messages up to 64 MB) is the one
   exception, so it cannot hold the inbox: botkit reads it through,
-  keeping none of it but its own top-level event number and author, never
-  those a sender writes inside its content, logs an Error naming the
-  person's account and the event, and moves the done position past it;
-  only that event is lost, and the `Handler` never hears of it. One that
-  names no event number of its own, or names its number or its author
-  twice, ends `inbox --follow` as an unreadable line does. Decided by the requester
-  (2026-12-04): *"Skip the unreadable line"*.
+  keeping none of it but its own top-level event number and author,
+  never those a sender writes inside its content, logs an Error naming
+  the person's account and the event, and moves the done position past
+  it; only that event is lost, and the `Handler` never hears of it. One
+  that names no event number of its own, or names its number or its
+  author twice, ends `inbox --follow` as an unreadable line does.
+  Decided by the requester (2026-12-04): *"Skip the unreadable line"*.
 - Tested: two people writing at once, each session sees only its own
   messages and history, and model output naming another account cannot
   send to it.

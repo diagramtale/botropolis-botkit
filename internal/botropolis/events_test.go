@@ -120,6 +120,16 @@ func TestAnOversizedLineWithNoReadableIdentifierIsRefused(test *testing.T) {
 			test.Fatalf("a line beginning %.30q read as event %d", line, event.Identifier)
 		}
 	}
+	var twice []string = []string{
+		`{"id":4,"text":"` + filler + `","id":5}`,
+		`{"from":"` + author + `","from":"` + planted + `","id":4,"text":"` + filler + `"}`,
+	}
+	for _, line = range twice {
+		var err error
+		if _, err = oversizedFrom(test, line); err == nil || !strings.Contains(err.Error(), "its ID or author written twice") {
+			test.Fatalf("a line beginning %.30q refused with %v", line, err)
+		}
+	}
 }
 
 // TestAnOversizedLinesAuthorIsTakenOnlyAsAnAccount leaves the author out

@@ -126,7 +126,10 @@ func oversizedEvent(scanner *topLevelScanner) (InboxEvent, error) {
 	var written []byte
 	var found bool
 	written, found = scanner.values["id"]
-	if scanner.repeated || !found {
+	if scanner.repeated {
+		return InboxEvent{}, fmt.Errorf("an inbox line past %d bytes, its ID or author written twice", largestLine)
+	}
+	if !found {
 		return InboxEvent{}, fmt.Errorf("an inbox line past %d bytes, its ID not found", largestLine)
 	}
 	var identifier int64

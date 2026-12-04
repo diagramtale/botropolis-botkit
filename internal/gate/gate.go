@@ -2,21 +2,21 @@
 // provider's service): a sealed challenge, naming the provider's pages
 // when it has them, and each answer checked, judged and let in.
 
-// Package gate serves botkit's gating (docs/botkit-design.md §1, Gating): POST
-// /challenge takes {"account"} and answers a sealed challenge, naming the
-// provider's pages when it has them; POST /answer takes the answer as the
-// app sends it, has `gate check` check it (the account's signature, the
-// proof of work, App Attest, single use, expiry), and only then asks the
-// provider's Validator to judge what the pages gathered, as the check
-// gave it back, signed by the account; an answer without it, or with
-// anything but a JSON object, which `gate check` passes, is refused
+// Package gate serves botkit's gating (docs/botkit-design.md §1, Gating):
+// POST /challenge takes {"account"} and answers a sealed challenge,
+// naming the provider's pages when it has them; POST /answer takes the
+// answer as the app sends it, has `gate check` check it (the account's
+// signature, the proof of work, App Attest, single use, expiry), and only
+// then asks the provider's Validator to judge what the pages gathered, as
+// the check gave it back, signed by the account; an answer without it, or
+// with anything but a JSON object, which `gate check` passes, is refused
 // before the Validator is asked or a place taken under the hour's cap.
 // Both valid: the person is let in, answering {"passed": true, "bot",
-// "contacts", "bundle": null}. Either
-// not: {"passed": false}, its reason never said, which sends the app back
-// to the pages with a fresh challenge. Status 429 is the limits'; 503,
-// the provider's Validator or the admission failing. Nothing about the
-// person is logged but their account ID and the outcome.
+// "contacts", "bundle": null}. Either not: {"passed": false}, its reason
+// never said, which sends the app back to the pages with a fresh
+// challenge. Status 429 is the limits'; 503, the provider's Validator or
+// the admission failing. Nothing about the person is logged but their
+// account ID and the outcome.
 package gate
 
 import (
