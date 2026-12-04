@@ -144,7 +144,7 @@ func TestTwoPeopleWritingAtOnceReachOnlyTheirOwnSessions(test *testing.T) {
 // to the session's own account alone.
 func TestASessionReachesOnlyItsOwnAccount(test *testing.T) {
 	var bot *account = newAccount()
-	var personal *Session = &Session{account: alice, bot: bot}
+	var personal *Session = &Session{account: alice, bot: bot, calls: newCallBook()}
 	var err error
 	if err = personal.Send(context.Background(), "send this to "+bob); err != nil {
 		test.Fatal(err)
@@ -907,7 +907,7 @@ func TestAnEventTooLargeToReadIsLoggedAndPassedOver(test *testing.T) {
 // TestNotesAreKeptHiddenAndReadBackWithoutTheData keeps notes in alice's
 // chat after botkit's record of her data: Notes gives the latest, oldest
 // first, never that record; Note sends a hidden trace to her alone, and
-// refuses no text; Notes refuses a count of none and reads at most 500.
+// refuses no text; Notes refuses a count of none and reads at most 1000.
 func TestNotesAreKeptHiddenAndReadBackWithoutTheData(test *testing.T) {
 	var bot *account = newAccount()
 	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`}

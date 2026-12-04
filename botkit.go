@@ -145,6 +145,7 @@ type botAccount interface {
 	Send(callContext context.Context, person string, text string) error
 	Ask(callContext context.Context, person string, text string, options []string) error
 	CallCapability(callContext context.Context, person string, capability string, arguments json.RawMessage) (string, error)
+	Cancel(callContext context.Context, request string) error
 	Latest(callContext context.Context, person string, count int) ([]botropolis.HistoryMessage, error)
 	TracesFrom(callContext context.Context, person string, author string, count int) ([]botropolis.HistoryMessage, error)
 	SendHiddenTrace(callContext context.Context, person string, text string) error
@@ -232,6 +233,8 @@ type Kit struct {
 	// handlers are the handlers by event type, from Config.Events and
 	// Kit.Handle.
 	handlers map[string]EventHandler
+	// calls are the calls made on each person's app not yet answered.
+	calls    *callBook
 	retrying sync.WaitGroup
 	// changes keep one person's admission and removal from interleaving.
 	changes [stripes]sync.Mutex
@@ -291,6 +294,7 @@ func newKit(config Config, handler Handler, bot botAccount, gateFor func(key str
 	kit.sessions = session.New(kit.base, kit.runBatch, config.Sessions.MostLoaded, config.Sessions.QuietAfter)
 	kit.lanes = session.New(kit.base, kit.runLane, config.Sessions.MostLoaded, config.Sessions.QuietAfter)
 	kit.handlers = map[string]EventHandler{}
+	kit.calls = newCallBook()
 	var eventType string
 	var eventHandler EventHandler
 	for eventType, eventHandler = range config.Events {

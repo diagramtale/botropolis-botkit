@@ -169,6 +169,15 @@ All by the requester, 2026-12-03, unless dated otherwise.
   lane per person and type, so one type's events run in order apart
   from another's; refusing the empty type `""`; and an event with no
   room for its lane told as a message is, `Words.Busy`.
+- **`Session.Cancel`, `Message.Skipped`, and `History` up to 1000.** The
+  onboarding bot cancels a tour's call the person has not allowed in
+  time, tells its model an answer skipped its question, and reads up to
+  the latest 1000 messages; botkit had none of the three. Shown each,
+  the requester picked *"Add all three to botkit"* (2026-12-04).
+  `Cancel` takes only an unanswered call made on the session's own
+  person's app, so a session still cannot reach another person; the
+  latest 64 unanswered calls per person are kept for it. `Notes` reads
+  up to 1000 too, as it shares `History`'s cap.
 
 ## Approved design
 
@@ -267,9 +276,10 @@ type Handler interface {
 ```
 
 - A `Session` acts for one person only: `Account()`, `Data()`, `Send`,
-  `Ask` (a question message), `History` (their chat with the bot),
-  `CallCapability` (on their app), `Note` and `Notes` (the bot's hidden
-  notes in that chat).
+  `Ask` (a question message), `History` (their chat with the bot, up to
+  1000 messages, an answer that skipped its question `Skipped`),
+  `CallCapability` (on their app) and `Cancel` (an unanswered call of
+  theirs), `Note` and `Notes` (the bot's hidden notes in that chat).
 - Bounded: at most `MostLoaded` sessions loaded at once, a quiet one
   unloaded, losing nothing; a person past the cap or writing too fast is
   told so, in words the provider can change. *Later (2026-12-04, event
@@ -286,7 +296,8 @@ type Handler interface {
 - The API gives the provider no way across: a `Session` is made by botkit
   for one account, its `History` reads only the direct chat with that
   account, its `Send`, `Ask` and `CallCapability` go only to that
-  account, its `Note` and `Notes` keep and read the bot's notes in that
+  account, its `Cancel` cancels only a call made on that account's app,
+  its `Note` and `Notes` keep and read the bot's notes in that
   chat alone, and there is no call taking another account ID. The
   `botropolis` client, which could, is internal to botkit.
 - Direct chats only: botkit ignores group messages, where accounts'
@@ -672,6 +683,15 @@ welcome model judge it, returning what the welcome learned as
     none of the person's data; an event queued before `Handle` replaces
     its handler running on the one it arrived with; and an event with no
     room for its lane told `Busy` and handled.
+15. `Session.Cancel`, `Message.Skipped` and `History` up to 1000,
+    picked by the requester (2026-12-04, *"Add all three to botkit"*).
+    Tests show `Cancel` cancelling the person's own unanswered call once,
+    refusing another person's, one never made, one already answered or
+    cancelled, and every call of a person who removed the bot; a failed
+    cancel left to be tried again; only the latest 64 calls per person
+    kept; the CLI's `cancel` given the request; an answer that skipped
+    its question read as `Skipped`, one that picked not; and `History`
+    asking for at most 1000.
 
 ## Open
 
