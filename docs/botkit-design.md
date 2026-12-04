@@ -743,13 +743,13 @@ welcome model judge it, returning what the welcome learned as
     giving the latest of the bot's own hidden traces in the person's
     chat, oldest first, their text whole, each of type `MessageTrace`;
     never a note, botkit's record of the person's data, a deleted trace,
-    nor one whose text has not arrived, reading on past them until it has as many as asked or the
-    chat holds no more, and keeping the newest of more than it was
-    asked for; `Notes` beside them, leaving out a deleted note; both
-    leaving deleted ones out even from a service that, unlike freechat
-    (which clears a deleted trace's text), gives their text; a count
-    of none refused; at most 1000 asked for and given; and a failed
-    read told.
+    nor one whose text has not arrived, reading on past them until it
+    has as many as asked or the chat holds no more, and keeping the
+    newest of more than it was asked for; `Notes` beside them, leaving
+    out a deleted note; both leaving deleted ones out even from a
+    service that, unlike freechat (which clears a deleted trace's
+    text), gives their text; a count of none refused; at most 1000
+    asked for and given; and a failed read told.
 
 ## Open
 
