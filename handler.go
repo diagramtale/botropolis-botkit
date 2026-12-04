@@ -61,11 +61,15 @@ const (
 	// MessageNote is a note the bot kept with Session.Note, read by
 	// Session.Notes.
 	MessageNote string = "note"
+	// MessageTrace is a hidden trace the bot sent without botkit, read by
+	// Session.Traces.
+	MessageTrace string = "trace"
 )
 
 // Message is one thing in the person's direct chat with the bot: what
 // they wrote, a result of a call made on their app, what History reads,
-// or a note the bot kept, as Notes reads it.
+// a note the bot kept, as Notes reads it, or a trace it sent without
+// botkit, as Traces reads it.
 type Message struct {
 	// Hash names the message; empty for a capability's result.
 	Hash string

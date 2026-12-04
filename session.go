@@ -91,45 +91,83 @@ func (session *Session) Notes(callContext context.Context, last int) ([]Message,
 	if last <= 0 {
 		return nil, errors.New("botkit: Notes needs a count above 0")
 	}
-	var wanted int = min(last, largestHistory)
-	var noteCount func([]historyMessage) int = func(read []historyMessage) int {
-		var count int
-		var each historyMessage
-		for _, each = range read {
-			if isNote(each) {
-				count++
-			}
-		}
-		return count
+	var read []historyMessage
+	var err error
+	if read, err = session.latestTraces(callContext, min(last, largestHistory), isNote); err != nil {
+		return nil, err
 	}
-	var enough func([]historyMessage) bool = func(read []historyMessage) bool {
-		return noteCount(read) >= wanted
+	var notes []Message = make([]Message, 0, len(read))
+	var each historyMessage
+	for _, each = range read {
+		notes = append(notes, Message{Hash: each.Hash, From: each.From, Type: MessageNote, Text: strings.TrimPrefix(each.Text, noteTracePrefix)})
+	}
+	return notes, nil
+}
+
+// Traces are the latest last hidden traces the bot sent in its direct
+// chat with the person without botkit, such as those a bot kept there
+// before it moved onto botkit, oldest first, at most 1000, each of type
+// MessageTrace with its text whole; never a note kept with Note, nor
+// botkit's own record of the person's Data, nor a deleted trace.
+func (session *Session) Traces(callContext context.Context, last int) ([]Message, error) {
+	if last <= 0 {
+		return nil, errors.New("botkit: Traces needs a count above 0")
 	}
 	var read []historyMessage
 	var err error
-	// botkit's own records of the person's data may be among the latest
-	// traces, so as many as are wanted may hold fewer notes: tracesBack
-	// reads on until they hold enough
+	if read, err = session.latestTraces(callContext, min(last, largestHistory), isOwnTrace); err != nil {
+		return nil, err
+	}
+	var traces []Message = make([]Message, 0, len(read))
+	var each historyMessage
+	for _, each = range read {
+		traces = append(traces, Message{Hash: each.Hash, From: each.From, Type: MessageTrace, Text: each.Text})
+	}
+	return traces, nil
+}
+
+// latestTraces are the latest wanted of the bot's traces in its direct
+// chat with the person that kept says are wanted, oldest first. Other
+// traces may be among the latest, so as many as are wanted may hold
+// fewer kept ones: tracesBack reads on until they hold enough.
+func (session *Session) latestTraces(callContext context.Context, wanted int, kept func(historyMessage) bool) ([]historyMessage, error) {
+	var enough func([]historyMessage) bool = func(read []historyMessage) bool {
+		return len(keptOnly(read, kept)) >= wanted
+	}
+	var read []historyMessage
+	var err error
 	if read, err = tracesBack(callContext, session.bot, session.account, session.self, wanted, enough); err != nil {
 		return nil, err
 	}
-	var notes []Message = make([]Message, 0, wanted)
+	var found []historyMessage = keptOnly(read, kept)
+	if len(found) > wanted {
+		found = found[len(found)-wanted:]
+	}
+	return found, nil
+}
+
+// keptOnly is read's traces that kept says are wanted, in their order.
+func keptOnly(read []historyMessage, kept func(historyMessage) bool) []historyMessage {
+	var found []historyMessage
 	var each historyMessage
 	for _, each = range read {
-		if isNote(each) {
-			notes = append(notes, Message{Hash: each.Hash, From: each.From, Type: MessageNote, Text: strings.TrimPrefix(each.Text, noteTracePrefix)})
+		if kept(each) {
+			found = append(found, each)
 		}
 	}
-	if len(notes) > wanted {
-		notes = notes[len(notes)-wanted:]
-	}
-	return notes, nil
+	return found
 }
 
 // isNote is whether trace is a note kept with Note; a deleted one is not,
 // as freechat clears a deleted message's text.
 func isNote(trace historyMessage) bool {
 	return strings.HasPrefix(trace.Text, noteTracePrefix)
+}
+
+// isOwnTrace is whether trace is one the bot sent without botkit: not a
+// note, not botkit's record of the person's data, and not deleted.
+func isOwnTrace(trace historyMessage) bool {
+	return !trace.Deleted && trace.Text != "" && !isNote(trace) && !strings.HasPrefix(trace.Text, dataTracePrefix)
 }
 
 // tracesBack reads the bot's traces in its direct chat with person from

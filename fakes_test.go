@@ -193,7 +193,8 @@ func (bot *account) TracesFrom(_ context.Context, person string, author string, 
 	var traces []botropolis.HistoryMessage
 	var index int
 	for index = from; index < len(kept); index++ {
-		traces = append(traces, botropolis.HistoryMessage{Hash: fmt.Sprintf("t%d", index), From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[index]})
+		// an empty trace stands for a deleted one, whose text freechat clears
+		traces = append(traces, botropolis.HistoryMessage{Hash: fmt.Sprintf("t%d", index), From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[index], Deleted: kept[index] == ""})
 	}
 	return traces, nil
 }

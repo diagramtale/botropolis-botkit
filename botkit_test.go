@@ -1044,6 +1044,68 @@ func TestNoteAndNotesTellTheirFailures(test *testing.T) {
 	}
 }
 
+// TestTracesReadTheBotsOwnRecords has alice's chat hold traces the bot
+// sent before botkit, as onboarding-bot's welcome and compaction records,
+// among botkit's record of her data, notes and a deleted trace: Traces
+// gives the latest of the bot's own, oldest first, whole, reading on past
+// the others; refuses a count of none; reads at most 1000; and tells a
+// failed read.
+func TestTracesReadTheBotsOwnRecords(test *testing.T) {
+	var bot *account = newAccount()
+	bot.traces[alice] = []string{"onboarding-bot welcome {}", dataTracePrefix + `{"user":9}`, "onboarding-bot compaction through h1 {}", noteTracePrefix + "one", "", noteTracePrefix + "two"}
+	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
+	var traces []Message
+	var err error
+	if traces, err = personal.Traces(context.Background(), 2); err != nil || len(traces) != 2 {
+		test.Fatalf("traces %+v, %v", traces, err)
+	}
+	if traces[0].Text != "onboarding-bot welcome {}" || traces[1].Text != "onboarding-bot compaction through h1 {}" {
+		test.Errorf("traces %+v", traces)
+	}
+	var each Message
+	for _, each = range traces {
+		if each.Type != MessageTrace || each.From != botAccountIdentifier || each.Hash == "" {
+			test.Errorf("trace %+v", each)
+		}
+	}
+	if !slices.Equal(bot.tracesRead, []int{2, 8}) {
+		test.Errorf("read %v", bot.tracesRead)
+	}
+	if traces, err = personal.Traces(context.Background(), 1); err != nil || len(traces) != 1 || traces[0].Text != "onboarding-bot compaction through h1 {}" {
+		test.Errorf("the latest 1: %+v, %v", traces, err)
+	}
+	var notes []Message
+	if notes, err = personal.Notes(context.Background(), 10); err != nil || len(notes) != 2 {
+		test.Errorf("notes %+v, %v", notes, err)
+	}
+	if _, err = personal.Traces(context.Background(), 0); err == nil {
+		test.Error("a count of none read")
+	}
+	if _, err = personal.Traces(context.Background(), 100000); err != nil || bot.tracesRead[len(bot.tracesRead)-1] != largestHistory {
+		test.Errorf("read %v, %v", bot.tracesRead, err)
+	}
+	bot.fail("read trace", 1)
+	if _, err = personal.Traces(context.Background(), 5); err == nil {
+		test.Error("a failed read was not told")
+	}
+}
+
+// TestTracesReadAtMostAThousand has alice's chat hold 1001 of the bot's
+// own traces: asked for more, Traces reads and gives the latest 1000.
+func TestTracesReadAtMostAThousand(test *testing.T) {
+	var bot *account = newAccount()
+	var round int
+	for round = 0; round < 1001; round++ {
+		bot.traces[alice] = append(bot.traces[alice], "record "+strconv.Itoa(round))
+	}
+	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
+	var traces []Message
+	var err error
+	if traces, err = personal.Traces(context.Background(), 5000); err != nil || len(traces) != 1000 || traces[0].Text != "record 1" {
+		test.Fatalf("%d traces, %v", len(traces), err)
+	}
+}
+
 // noting is a provider whose Messages keeps each text as a note, then
 // reads its notes back, through the Session botkit made.
 type noting struct {
