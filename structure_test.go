@@ -256,3 +256,69 @@ func TestPackagesImportOnlyThoseAboveThem(test *testing.T) {
 		}
 	}
 }
+
+// TestEveryLongClosureIsNamed refuses a function literal spanning more
+// than one line where it is written (AGENTS.md §Code Quality, named
+// closures): passed, returned, called in place or started with `go` or
+// `defer`. Named is bound by a `var` or an assignment, the value of a key
+// in a composite literal, or a subtest registered under its string name
+// (`test.Run("name", ...)`).
+func TestEveryLongClosureIsNamed(test *testing.T) {
+	var path string
+	for _, path = range goFiles(test) {
+		var files *token.FileSet = token.NewFileSet()
+		var file *ast.File
+		var err error
+		if file, err = parser.ParseFile(files, path, nil, 0); err != nil {
+			test.Fatal(err)
+		}
+		var parents []ast.Node
+		var inspect func(node ast.Node) bool = func(node ast.Node) bool {
+			if node == nil {
+				parents = parents[:len(parents)-1]
+				return true
+			}
+			var literal *ast.FuncLit
+			var isLiteral bool
+			if literal, isLiteral = node.(*ast.FuncLit); isLiteral && len(parents) > 0 {
+				var first int = files.Position(literal.Pos()).Line
+				var last int = files.Position(literal.End()).Line
+				if first != last && !namedBy(parents[len(parents)-1], literal) {
+					test.Errorf("%s:%d: a closure of %d lines used where it is written: bind it to a name stating its intent", path, first, last-first+1)
+				}
+			}
+			parents = append(parents, node)
+			return true
+		}
+		ast.Inspect(file, inspect)
+	}
+}
+
+// namedBy says whether parent names literal: a `var` or an assignment
+// binding it, a composite literal's key, or a subtest's string name.
+func namedBy(parent ast.Node, literal *ast.FuncLit) bool {
+	switch named := parent.(type) {
+	case *ast.ValueSpec:
+		return true
+	case *ast.AssignStmt:
+		var value ast.Expr
+		for _, value = range named.Rhs {
+			if value == literal {
+				return true
+			}
+		}
+	case *ast.KeyValueExpr:
+		return named.Value == literal
+	case *ast.CallExpr:
+		var selector *ast.SelectorExpr
+		var isSelector bool
+		selector, isSelector = named.Fun.(*ast.SelectorExpr)
+		if isSelector && selector.Sel.Name == "Run" && len(named.Args) == 2 && named.Args[1] == literal {
+			var label *ast.BasicLit
+			var isLabel bool
+			label, isLabel = named.Args[0].(*ast.BasicLit)
+			return isLabel && label.Kind == token.STRING
+		}
+	}
+	return false
+}

@@ -388,7 +388,7 @@ func TestRemoveEndsAPersonAsTheirRemovalDoes(test *testing.T) {
 	// the inbox's events are handled in order: once bob's reaches the
 	// provider, alice's waiting message is queued
 	bot.give(message(bob, "probe"))
-	eventually(test, "the waiting message queued", func() bool {
+	var bobReached func() bool = func() bool {
 		var each call
 		for _, each = range handler.callsOf("Messages") {
 			if each.account == bob {
@@ -396,7 +396,8 @@ func TestRemoveEndsAPersonAsTheirRemovalDoes(test *testing.T) {
 			}
 		}
 		return false
-	})
+	}
+	eventually(test, "the waiting message queued", bobReached)
 	var err error
 	if err = run.kit.Remove(context.Background(), alice); err != nil {
 		test.Fatal(err)
@@ -409,11 +410,12 @@ func TestRemoveEndsAPersonAsTheirRemovalDoes(test *testing.T) {
 	if len(handler.callsOf("Removed")) != 3 {
 		test.Errorf("Removed: %+v", handler.callsOf("Removed"))
 	}
-	eventually(test, "the session cut short", func() bool {
+	var aliceCut func() bool = func() bool {
 		handler.lock.Lock()
 		defer handler.lock.Unlock()
 		return handler.cut[alice]
-	})
+	}
+	eventually(test, "the session cut short", aliceCut)
 	eventually(test, "both messages done", func() bool { return bot.donePosition() == 2 })
 	var each call
 	for _, each = range handler.callsOf("Messages") {

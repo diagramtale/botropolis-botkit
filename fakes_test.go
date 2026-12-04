@@ -435,10 +435,11 @@ func start(test *testing.T, bot *account, handler Handler, gateCommands gateComm
 	var stop context.CancelFunc
 	runContext, stop = context.WithCancel(context.Background())
 	var done chan struct{} = make(chan struct{})
-	go func() {
+	var runUntilStopped func() = func() {
 		defer close(done)
 		_ = kit.Run(runContext)
-	}()
+	}
+	go runUntilStopped()
 	var deadline time.Time = time.Now().Add(5 * time.Second)
 	for {
 		bot.lock.Lock()

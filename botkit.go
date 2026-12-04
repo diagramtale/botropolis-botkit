@@ -394,19 +394,23 @@ func (kit *Kit) Run(callContext context.Context) error {
 		kit.log.Error("botkit", "error", failure.Error())
 	}
 	var running sync.WaitGroup
-	running.Add(3)
-	go func() {
+	var keepOnline func() = func() {
 		defer running.Done()
 		kit.bot.KeepOnline(callContext, report)
-	}()
-	go func() {
+	}
+	var handleEach func(botropolis.InboxEvent) = func(each botropolis.InboxEvent) { kit.handle(callContext, each) }
+	var followTheInbox func() = func() {
 		defer running.Done()
-		kit.bot.FollowEvents(callContext, func(each botropolis.InboxEvent) { kit.handle(callContext, each) }, report)
-	}()
-	go func() {
+		kit.bot.FollowEvents(callContext, handleEach, report)
+	}
+	var unloadTheQuiet func() = func() {
 		defer running.Done()
 		kit.unloadQuiet(callContext)
-	}()
+	}
+	running.Add(3)
+	go keepOnline()
+	go followTheInbox()
+	go unloadTheQuiet()
 	running.Wait()
 	kit.stop()
 	kit.sessions.Wait()

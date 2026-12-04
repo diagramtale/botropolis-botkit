@@ -65,13 +65,15 @@ func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) 
 		kit.enqueue(callContext, each.Contact, event{admitted: true}, handled)
 	case each.Type == botropolis.EventContactRemoved && each.Contact != "":
 		kit.forget(each.Contact)
-		kit.retrying.Add(1)
-		go func() {
+		var removed string = each.Contact
+		var settleThenFinish func() = func() {
 			defer kit.retrying.Done()
-			if kit.settle(callContext, each.Contact) == nil {
+			if kit.settle(callContext, removed) == nil {
 				handled()
 			}
-		}()
+		}
+		kit.retrying.Add(1)
+		go settleThenFinish()
 	default:
 		handled()
 	}
