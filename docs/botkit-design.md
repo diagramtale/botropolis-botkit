@@ -534,18 +534,20 @@ welcome model judge it, returning what the welcome learned as
     the page; with what each example cannot do. Linked from the README
     and `CLAUDE.md`; every API name in it exists in the code.
 12. Rotating the seal key while the bot runs (§Rotating the secrets),
-    approved by the requester (2026-12-04): `Kit.RotateSealKey` seals
-    every new challenge and cache under the new key, and accepts the
-    old key for an hour, then drops it. `Config.PreviousSealKey` does
-    the same for an hour after start. Tests show a challenge and a cache
-    sealed under the old key let through after a rotation, once only,
-    one let through before it not let through again; both refused once
-    the hour has passed, and with no previous key; the old key's check
-    stopped once the hour has passed, and never started again;
-    and a new or previous key that is malformed, or the same as the
-    current one, refused. The guide's *Your secrets* gives the steps.
+    approved by the requester (2026-12-04), this wording too, when they
+    picked *"Approve the new wording"*: `Kit.RotateSealKey` seals every
+    new challenge and cache under the new key, and accepts the old key
+    for an hour, then drops it. `Config.PreviousSealKey` does the same
+    for an hour after start. Tests show a challenge and a cache sealed
+    under the old key let through after a rotation, once only, one let
+    through before it not let through again; both refused once the hour
+    has passed, and with no previous key; the old key's check stopped
+    once the hour has passed, and never started again; and a new or
+    previous key that is malformed, or the same as the current one,
+    refused. The guide's *Your secrets* gives the steps.
 13. Changing the password while the bot runs, without the old password
-    (§Rotating the secrets), approved by the requester (2026-12-04).
+    (§Rotating the secrets), approved by the requester (2026-12-04),
+    this wording too, when they picked *"Approve the new wording"*.
     freechat: `botropolis account password` re-locks the profile's keys
     from `BOTROPOLIS_PASSWORD` to `BOTROPOLIS_NEW_PASSWORD`, read and
     written in one transaction, at the iterations they were locked with.
