@@ -182,13 +182,6 @@ func (sessions *Sessions[Event]) ForgetPrefix(prefix string) {
 	handleAll(dropped)
 }
 
-// Loaded is how many sessions are loaded.
-func (sessions *Sessions[Event]) Loaded() int {
-	sessions.lock.Lock()
-	defer sessions.lock.Unlock()
-	return len(sessions.sessions)
-}
-
 // Wait returns once no session's batch runs.
 func (sessions *Sessions[Event]) Wait() {
 	sessions.running.Wait()
