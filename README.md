@@ -9,7 +9,10 @@ bot provider needs, so a provider writes only its own logic:
   both are valid.
 - **Provisioning**: botkit keeps the bot's account online and puts a
   person who passed on its allowlist. Once they add the bot, it calls
-  `Admitted`.
+  `Admitted` with the `Data` that `Validate` returned. The pass also
+  carries that `Data`, sealed, as the bot provider data cache: the app
+  hands it back right after adding the bot, so a restart in between loses
+  nothing.
 - **Account isolation**: each person's messages go to `Messages` in a
   `Session` of their own. A session reaches only that person's account.
 - **Termination**: when a person removes the bot, or the provider calls

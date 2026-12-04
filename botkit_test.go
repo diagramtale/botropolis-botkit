@@ -45,7 +45,7 @@ func TestAPersonLetInIsAllowlistedAndGreetedWithTheirData(test *testing.T) {
 	var handler *provider = newProvider()
 	var run running = start(test, bot, handler, passing(alice), Config{})
 	var said string = answer(test, run.kit)
-	if said != `{"passed":true,"bot":"`+botAccountIdentifier+`","contacts":["`+botAccountIdentifier+`"],"bundle":null}` {
+	if !strings.HasPrefix(said, `{"passed":true,"bot":"`+botAccountIdentifier+`","contacts":["`+botAccountIdentifier+`"],"bundle":null,"provider_data":{"payload":`) {
 		test.Errorf("the pass: %s", said)
 	}
 	if !bot.allowed(alice) {
@@ -420,5 +420,63 @@ func TestNewChecksItsConfig(test *testing.T) {
 	}
 	if _, err = New(good, nil); err == nil {
 		test.Error("no handler passed")
+	}
+}
+
+// TestARestartBetweenThePassAndTheAddIsBridgedByTheCache lets alice in,
+// restarts the kit before she adds the bot, and has her app hand back the
+// pass's bot provider data cache right after adding it: Admitted gets her
+// Data. A cache changed by her app, or one sealed for bob, is refused, and
+// Admitted gets none.
+func TestARestartBetweenThePassAndTheAddIsBridgedByTheCache(test *testing.T) {
+	var cases map[string]func(cache string) string = map[string]func(cache string) string{
+		`{"user":42}`: func(cache string) string { return cache },
+		"":            func(cache string) string { return strings.Replace(cache, "42", "43", 1) },
+	}
+	var want string
+	var change func(cache string) string
+	for want, change = range cases {
+		var bot *account = newAccount()
+		var handler *provider = newProvider()
+		var run running = start(test, bot, handler, passing(alice), Config{})
+		var pass struct {
+			ProviderData json.RawMessage `json:"provider_data"`
+		}
+		var err error = json.Unmarshal([]byte(answer(test, run.kit)), &pass)
+		if err != nil || len(pass.ProviderData) == 0 {
+			test.Fatalf("no cache in the pass: %v", err)
+		}
+		run.end()
+		start(test, bot, handler, passing(alice), Config{})
+		bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
+		bot.give(botropolis.InboxEvent{Type: botropolis.EventMessage, From: alice, Conversation: alice, MessageType: botropolis.MessageTrace, Text: "botropolis-provider-data " + change(string(pass.ProviderData))})
+		eventually(test, "Admitted", func() bool { return len(handler.callsOf("Admitted")) == 1 })
+		var got string = handler.callsOf("Admitted")[0].data
+		if got != want {
+			test.Errorf("Admitted's data: %q, want %q", got, want)
+		}
+		eventually(test, "both done", func() bool { return bot.donePosition() == 2 })
+		if len(handler.callsOf("Messages")) != 0 {
+			test.Error("the cache reached the provider as a message")
+		}
+	}
+}
+
+// TestACacheSealedForAnotherAccountIsRefused has bob's app hand back the
+// cache sealed for alice: bob's session gets no data.
+func TestACacheSealedForAnotherAccountIsRefused(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	var cache json.RawMessage
+	var err error
+	if cache, err = run.kit.sealer.Seal(alice, json.RawMessage(`{"user":42}`)); err != nil {
+		test.Fatal(err)
+	}
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: bob})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventMessage, From: bob, Conversation: bob, MessageType: botropolis.MessageTrace, Text: "botropolis-provider-data " + string(cache)})
+	eventually(test, "Admitted", func() bool { return len(handler.callsOf("Admitted")) == 1 })
+	if handler.callsOf("Admitted")[0].data != "" {
+		test.Errorf("bob got alice's data: %+v", handler.callsOf("Admitted")[0])
 	}
 }

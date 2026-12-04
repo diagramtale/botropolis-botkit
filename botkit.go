@@ -32,6 +32,7 @@ import (
 	"github.com/diagramtale/botropolis-botkit/internal/gate"
 	"github.com/diagramtale/botropolis-botkit/internal/inbox"
 	"github.com/diagramtale/botropolis-botkit/internal/limits"
+	"github.com/diagramtale/botropolis-botkit/internal/providerdata"
 	"github.com/diagramtale/botropolis-botkit/internal/session"
 )
 
@@ -175,16 +176,22 @@ type Kit struct {
 	limits   *limits.Limits
 	ledger   *inbox.Ledger
 	sessions *session.Sessions[event]
+	sealer   providerdata.Sealer
 	log      *slog.Logger
 	base     context.Context
 	stop     context.CancelFunc
 	retry    time.Duration
+	// cacheWait is how long Admitted waits for a person's cache.
+	cacheWait time.Duration
 
 	lock sync.Mutex
 	// self is the bot's account ID, once Run has read it.
 	self string
-	// pending is the data of each person let in, until they add the bot.
+	// pending is the data of each person let in, until they add the bot:
+	// kept from their pass, or handed back by their app's cache.
 	pending map[string]json.RawMessage
+	// arriving are the people whose Admitted waits for their app's cache.
+	arriving map[string]chan struct{}
 	// data is each loaded person's data, as read from their chat.
 	data map[string]known
 	// told are the people told they write too fast, until one of their
@@ -236,10 +243,11 @@ func httpsAddress(address string) error {
 // newKit is New, with the bot's account and the gate's commands given.
 func newKit(config Config, handler Handler, bot botAccount, gateCommands gateCommands) *Kit {
 	config = withDefaults(config)
-	var kit *Kit = &Kit{config: config, handler: handler, bot: bot, gate: gateCommands, log: config.Log, retry: firstRetry, pending: map[string]json.RawMessage{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
+	var kit *Kit = &Kit{config: config, handler: handler, bot: bot, gate: gateCommands, log: config.Log, retry: firstRetry, cacheWait: cacheWait, pending: map[string]json.RawMessage{}, arriving: map[string]chan struct{}{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
 	kit.base, kit.stop = context.WithCancel(context.Background())
 	kit.limits = limits.NewLimits(config.Limits.AdmissionsPerHour, config.Limits.ChallengesPerMinute, config.Limits.AllChallengesPerMinute, config.Limits.MessagesPerMinute)
 	kit.ledger = inbox.NewLedger(bot, config.Log)
+	kit.sealer = providerdata.NewSealer(config.SealKey)
 	kit.sessions = session.New(kit.base, kit.runBatch, config.Sessions.MostLoaded, config.Sessions.QuietAfter)
 	return kit
 }
@@ -304,7 +312,9 @@ func (kit *Kit) validate(callContext context.Context, account string, gathered j
 }
 
 // Admit lets a person in (gate.Admitter): on the bot's allowlist, their
-// data kept until they add the bot, the bot named as what their app adds.
+// data kept until they add the bot, and sealed into the pass as the bot
+// provider data cache, which their app hands back should the bot restart
+// meanwhile; the bot named as what their app adds.
 func (kit *Kit) Admit(callContext context.Context, account string, data json.RawMessage) (gate.Pass, error) {
 	kit.lock.Lock()
 	var self string = kit.self
@@ -325,8 +335,15 @@ func (kit *Kit) Admit(callContext context.Context, account string, data json.Raw
 	kit.lock.Lock()
 	kit.pending[account] = append(json.RawMessage(nil), data...)
 	kit.lock.Unlock()
+	var pass gate.Pass = gate.Pass{Bot: self, Contacts: []string{self}}
+	if len(data) > 0 {
+		if pass.ProviderData, err = kit.sealer.Seal(account, data); err != nil {
+			kit.log.Error("sealing a person's data failed; no cache in their pass", "account", account, "error", err.Error())
+			pass.ProviderData = nil
+		}
+	}
 	kit.log.Info("a person let in", "account", account)
-	return gate.Pass{Bot: self, Contacts: []string{self}}, nil
+	return pass, nil
 }
 
 // change is the lock of the account's stripe.

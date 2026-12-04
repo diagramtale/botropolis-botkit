@@ -61,11 +61,13 @@ type Checker interface {
 type Validator func(callContext context.Context, account string, gathered json.RawMessage) (bool, json.RawMessage, error)
 
 // Pass is what passing gives the person, as the app reads it: the bot it
-// shows, the accounts it adds, and no bundle.
+// shows, the accounts it adds, no bundle, and the bot provider data cache
+// the app keeps and hands back to the bot once it has added it, if any.
 type Pass struct {
-	Bot      string          `json:"bot"`
-	Contacts []string        `json:"contacts,omitempty"`
-	Bundle   json.RawMessage `json:"bundle"`
+	Bot          string          `json:"bot"`
+	Contacts     []string        `json:"contacts,omitempty"`
+	Bundle       json.RawMessage `json:"bundle"`
+	ProviderData json.RawMessage `json:"provider_data,omitempty"`
 }
 
 // ErrNotReady is an admission before the bot's account is known.

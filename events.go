@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/diagramtale/botropolis-botkit/internal/botropolis"
+	"github.com/diagramtale/botropolis-botkit/internal/providerdata"
 	"github.com/diagramtale/botropolis-botkit/internal/session"
 )
 
@@ -34,6 +35,9 @@ func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) 
 	var self string = kit.self
 	kit.lock.Unlock()
 	switch {
+	case each.Type == botropolis.EventMessage && each.From != "" && each.From != self && each.Conversation == each.From && each.MessageType == botropolis.MessageTrace && strings.HasPrefix(each.Text, providerdata.TracePrefix):
+		kit.receiveCache(each.From, each.Text)
+		handled()
 	case each.Type == botropolis.EventMessage && each.From != "" && each.From != self && each.Conversation == each.From:
 		if !kit.mayTalk(callContext, each.From) {
 			handled()
@@ -142,10 +146,80 @@ func (kit *Kit) failed(callContext context.Context, account string, call string,
 	kit.tell(callContext, account, kit.config.Words.Failed)
 }
 
+// cacheWait is how long Admitted waits for the person's app to hand back
+// their bot provider data cache, when botkit holds none of their data, as
+// after a restart between their pass and their adding the bot.
+const cacheWait time.Duration = 15 * time.Second
+
+// receiveCache keeps the data a person's app handed back in its bot
+// provider data cache, once its seal, account and expiry hold, unless
+// their data is known already; whoever waits for it is woken.
+func (kit *Kit) receiveCache(account string, trace string) {
+	var data json.RawMessage
+	var err error
+	if data, err = kit.sealer.Open(account, trace); err != nil {
+		kit.log.Info("a bot provider data cache refused", "account", account)
+		return
+	}
+	kit.lock.Lock()
+	defer kit.lock.Unlock()
+	var have bool
+	_, have = kit.data[account]
+	var waiting bool
+	_, waiting = kit.pending[account]
+	if !have && !waiting {
+		kit.pending[account] = data
+	}
+	var arriving chan struct{} = kit.arriving[account]
+	if arriving != nil {
+		close(arriving)
+		delete(kit.arriving, account)
+	}
+}
+
+// awaitCache waits, at most cacheWait, for the person's app to hand back
+// their cache; whether it came.
+func (kit *Kit) awaitCache(callContext context.Context, account string) bool {
+	kit.lock.Lock()
+	var pending bool
+	_, pending = kit.pending[account]
+	if pending {
+		kit.lock.Unlock()
+		return true
+	}
+	var arriving chan struct{} = kit.arriving[account]
+	if arriving == nil {
+		arriving = make(chan struct{})
+		kit.arriving[account] = arriving
+	}
+	kit.lock.Unlock()
+	var timer *time.Timer = time.NewTimer(kit.cacheWait)
+	defer timer.Stop()
+	select {
+	case <-arriving:
+	case <-timer.C:
+	case <-callContext.Done():
+	}
+	kit.lock.Lock()
+	defer kit.lock.Unlock()
+	_, pending = kit.pending[account]
+	return pending
+}
+
 // dataOf is the person's data: kept in memory once read; on their adding
-// the bot, what Validate gave, written into their chat as a hidden trace
-// so a restart finds it; otherwise read from that trace.
+// the bot, what Validate gave, kept from their pass or handed back by
+// their app's bot provider data cache, written into their chat as a
+// hidden trace so a restart finds it; otherwise read from that trace.
 func (kit *Kit) dataOf(callContext context.Context, account string, admitted bool) json.RawMessage {
+	if admitted && kit.config.Pages != "" {
+		kit.lock.Lock()
+		var have bool
+		_, have = kit.data[account]
+		kit.lock.Unlock()
+		if !have {
+			kit.awaitCache(callContext, account)
+		}
+	}
 	kit.lock.Lock()
 	var pending json.RawMessage
 	var waiting bool

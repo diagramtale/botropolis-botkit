@@ -39,8 +39,9 @@ type Verdict struct {
 	Data json.RawMessage
 }
 
-// LargestData is the most a Verdict's Data holds, in bytes.
-const LargestData int = 8 * 1024
+// LargestData is the most a Verdict's Data holds, in bytes: sealed, it
+// fits the app's 8 KB bot provider data cache.
+const LargestData int = 7 * 1024
 
 // The message types a Message may have.
 const (

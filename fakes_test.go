@@ -407,6 +407,7 @@ func start(test *testing.T, bot *account, handler Handler, gateCommands gateComm
 	config.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	var kit *Kit = newKit(config, handler, bot, gateCommands)
 	kit.retry = time.Millisecond
+	kit.cacheWait = 300 * time.Millisecond
 	var runContext context.Context
 	var stop context.CancelFunc
 	runContext, stop = context.WithCancel(context.Background())
