@@ -381,7 +381,8 @@ func TestAFailedChangeKeepsThePassword(test *testing.T) {
 
 // TestAChangeThroughTheCommandLineGivesUpWhenItsContextEnds calls
 // ChangePassword while a long run never ends: it gives up with its
-// context's cause, `account password` never run.
+// context's cause, `account password` never run, and fails within 5
+// seconds should it wait on.
 func TestAChangeThroughTheCommandLineGivesUpWhenItsContextEnds(test *testing.T) {
 	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "the-old")
 	var stop func()
@@ -394,7 +395,15 @@ func TestAChangeThroughTheCommandLineGivesUpWhenItsContextEnds(test *testing.T) 
 	var cancel context.CancelFunc
 	changeContext, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if err = commandLine.ChangePassword(changeContext, "the-new"); !errors.Is(err, context.DeadlineExceeded) {
+	var changed chan error = make(chan error, 1)
+	var change func() = func() { changed <- commandLine.ChangePassword(changeContext, "the-new") }
+	go change()
+	select {
+	case err = <-changed:
+	case <-time.After(5 * time.Second):
+		test.Fatal("the change never gave up")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
 		test.Fatalf("error %v", err)
 	}
 	if _, err = os.Stat(filepath.Join(os.Getenv("STAND_IN_RECORDS"), "arguments")); !errors.Is(err, os.ErrNotExist) {

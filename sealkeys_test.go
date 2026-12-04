@@ -7,6 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -352,4 +356,94 @@ func TestKitChangePasswordChangesTheBotsPassword(test *testing.T) {
 	if bot.password != "fresh" {
 		test.Errorf("the bot's password %q", bot.password)
 	}
+}
+
+// changingHandler is a provider whose Messages changes the bot's
+// password through kit, then sends, sending on what it got.
+type changingHandler struct {
+	*provider
+	kit     *Kit
+	changed chan error
+}
+
+// Messages changes the password to "the-new", then answers the person.
+func (handler *changingHandler) Messages(callContext context.Context, personal *Session, _ []Message) error {
+	var err error = handler.kit.ChangePassword(callContext, "the-new")
+	handler.changed <- err
+	if err != nil {
+		return err
+	}
+	return personal.Send(callContext, "changed")
+}
+
+// TestAHandlerMayChangeThePassword runs a Kit on the botropolis
+// stand-in, its Handler's Messages calling ChangePassword while
+// `inbox --follow` and `listen` run: the change succeeds, the keys are
+// locked under the new password, and the Handler's send after it, and
+// the long runs started again, run with it.
+func TestAHandlerMayChangeThePassword(test *testing.T) {
+	var standIn string
+	var err error
+	if standIn, err = filepath.Abs("internal/botropolis/testdata/botropolis-stand-in.sh"); err != nil {
+		test.Fatal(err)
+	}
+	var records string = test.TempDir()
+	test.Setenv("STAND_IN_RECORDS", records)
+	var events string = filepath.Join(test.TempDir(), "events")
+	var line string = `{"id":1,"type":"message","from":"` + alice + `","conversation":"` + alice + `","text":"rotate","message_type":"text"}` + "\n"
+	if err = os.WriteFile(events, []byte(line), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	test.Setenv("STAND_IN_EVENTS", events)
+	var handler *changingHandler = &changingHandler{provider: newProvider(), changed: make(chan error, 1)}
+	var config Config = Config{LandingPage: "https://provider.test/start", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	var bot botropolis.BotropolisCommandLine = botropolis.NewBotropolisCommandLine(standIn, "onboarding", "the-old")
+	handler.kit = newKit(config, handler, bot, gateForEveryKey(passing(alice)))
+	var runContext context.Context
+	var stop context.CancelFunc
+	runContext, stop = context.WithCancel(context.Background())
+	var done chan struct{} = make(chan struct{})
+	var run func() = func() {
+		defer close(done)
+		_ = handler.kit.Run(runContext)
+	}
+	go run()
+	defer func() { stop(); <-done }()
+	select {
+	case err = <-handler.changed:
+	case <-time.After(5 * time.Second):
+		test.Fatal("the Handler's change never ended")
+	}
+	if err != nil {
+		test.Fatal(err)
+	}
+	var keys []byte
+	if keys, err = os.ReadFile(filepath.Join(records, "keys-under")); err != nil || string(keys) != "the-new" {
+		test.Fatalf("the keys locked under %q: %v", keys, err)
+	}
+	var environments func() string = func() string {
+		var read []byte
+		read, _ = os.ReadFile(filepath.Join(records, "environment"))
+		return string(read)
+	}
+	var sentWithTheNew func() bool = func() bool {
+		var each string
+		for _, each = range strings.Split(environments(), "== ") {
+			if strings.HasPrefix(each, "send ") && strings.Contains(each, "BOTROPOLIS_PASSWORD=the-new\n") {
+				return true
+			}
+		}
+		return false
+	}
+	eventually(test, "the Handler's send with the new password", sentWithTheNew)
+	var followedWithTheNew func() bool = func() bool {
+		var each string
+		for _, each = range strings.Split(environments(), "== ") {
+			if strings.HasPrefix(each, "inbox --follow") && strings.Contains(each, "BOTROPOLIS_PASSWORD=the-new\n") {
+				return true
+			}
+		}
+		return false
+	}
+	eventually(test, "inbox --follow started again with the new password", followedWithTheNew)
 }
