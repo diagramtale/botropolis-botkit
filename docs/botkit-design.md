@@ -548,7 +548,8 @@ welcome model judge it, returning what the welcome learned as
     refused. The guide's *Your secrets* gives the steps.
 13. Changing the password while the bot runs, without the old password
     (§Rotating the secrets), approved by the requester (2026-12-04);
-    this wording proposed after it, not yet approved. freechat:
+    this wording, reworded after it, approved by the requester
+    (2026-12-04). freechat:
     `botropolis account password` re-locks the profile's keys from
     `BOTROPOLIS_PASSWORD` to `BOTROPOLIS_NEW_PASSWORD`, read and written
     in one transaction, at the iterations they were locked with. If they
