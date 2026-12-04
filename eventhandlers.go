@@ -130,7 +130,7 @@ func (kit *Kit) runLane(callContext context.Context, key string, queued []queued
 	kit.lock.Lock()
 	var self string = kit.self
 	kit.lock.Unlock()
-	var personal *Session = &Session{account: account, data: data, bot: kit.bot, self: self}
+	var personal *Session = &Session{account: account, data: data, bot: kit.bot, self: self, calls: kit.calls}
 	var each queuedEvent
 	for _, each = range queued {
 		if callContext.Err() != nil {

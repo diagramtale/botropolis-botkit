@@ -170,6 +170,19 @@ All by the requester, 2026-12-03, unless dated otherwise.
   events and the empty type `""` its own, a handler for one refused;
   and, with no room for the queue, the person is told `Words.Busy`, as
   for a message.
+- **`Session.Cancel`, `Message.Skipped`, and `History` up to 1000.** The
+  onboarding bot cancels a tour's call the person has not allowed in
+  time, tells its model an answer skipped its question, and reads up to
+  the latest 1000 messages. Shown each, the requester picked *"Add all
+  three to botkit"* (2026-12-04). `Cancel` takes only an unanswered call
+  made on the session's own person's app, so a session reaches no other
+  person. Proposed by onboarding-bot-100, beyond what the requester
+  chose: the latest 64 unanswered calls per person are kept for
+  `Cancel`, in memory only, so a call made before a restart is refused;
+  and `Notes` reads up to 1000 too, as it shares `History`'s cap. Told
+  that a result matching no call is kept, up to 64 per person, until
+  they remove the bot, the requester picked *"Fix all of Kai's points"*
+  (2026-12-04) over dropping such results.
 
 ## Approved design
 
@@ -268,9 +281,10 @@ type Handler interface {
 ```
 
 - A `Session` acts for one person only: `Account()`, `Data()`, `Send`,
-  `Ask` (a question message), `History` (their chat with the bot),
-  `CallCapability` (on their app), `Note` and `Notes` (the bot's hidden
-  notes in that chat).
+  `Ask` (a question message), `History` (their chat with the bot, up to
+  1000 messages, an answer that skipped its question `Skipped`),
+  `CallCapability` (on their app) and `Cancel` (an unanswered call of
+  theirs), `Note` and `Notes` (the bot's hidden notes in that chat).
 - Bounded: at most `MostLoaded` sessions loaded at once, a quiet one
   unloaded, losing nothing; a person past the cap or writing too fast is
   told so, in words the provider can change. *Later (2026-12-04, event
@@ -287,8 +301,9 @@ type Handler interface {
 - The API gives the provider no way across: a `Session` is made by botkit
   for one account, its `History` reads only the direct chat with that
   account, its `Send`, `Ask` and `CallCapability` go only to that
-  account, its `Note` and `Notes` keep and read the bot's notes in that
-  chat alone, and there is no call taking another account ID. The
+  account, its `Cancel` cancels only a call made on that account's app,
+  its `Note` and `Notes` keep and read the bot's notes in that chat
+  alone, and there is no call taking another account ID. The
   `botropolis` client, which could, is internal to botkit.
 - Direct chats only: botkit ignores group messages, where accounts'
   messages are mixed (groups: a later version).
@@ -681,6 +696,25 @@ welcome model judge it, returning what the welcome learned as
     event queued before `Handle` replaces its handler running on the one
     it arrived with; and an event with no room for its queue handled,
     the person told `Busy`.
+15. `Session.Cancel`, `Message.Skipped` and `History` up to 1000, picked
+    by the requester (2026-12-04, *"Add all three to botkit"*); the 64
+    calls kept, in memory, and `Notes` up to 1000, proposed by
+    onboarding-bot-100; results before their call kept, up to 64 per
+    person, as the requester chose (2026-12-04, *"Fix all of Kai's
+    points"*). Tests show `Cancel` cancelling the person's own
+    unanswered call once, leaving it no longer kept, refusing another
+    person's, one never made, one already answered or cancelled, and
+    every call of a person who removed the bot; a failed cancel left to
+    be tried again; a second `Cancel` of a call while one is under way
+    refused at once, without reaching the CLI; a call answered or
+    forgotten during a cancel that fails not cancellable again; a result
+    that came before its call was recorded leaving it answered; only the
+    latest 64 calls, and 64 such results, per person kept, a removal
+    dropping those results; a call and its `Cancel` made from the
+    greeting's session and from a type handler's; the CLI's `cancel`
+    given the request, and its failure told; an answer that skipped its
+    question read as `Skipped`, one that picked not; and `History` and
+    `Notes` asking for at most 1000.
 
 ## Open
 
