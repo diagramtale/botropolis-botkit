@@ -122,7 +122,7 @@ err = kit.RotateSealKey(newSealKey)</code></pre>
 }</code></pre>
 <table>
 <tr><th>Method</th><th>When botkit calls it, and what you do</th></tr>
-<tr><td><code>Validate</code></td><td>After botkit's own check passed, only when <code>Config.LandingPage</code> is set. Return <code>Verdict{Pass: true, Data: …}</code> to let the person in, with up to <code>botkit.LargestData</code> (7 KiB) of JSON to keep beside them. An error answers the app "too many at once" and lets no one in.</td></tr>
+<tr><td><code>Validate</code></td><td>After botkit's own check passed, only when <code>Config.LandingPage</code> is set. Return <code>Verdict{Pass: true, Data: …}</code> to let the person in, with up to <code>botkit.LargestData</code> (7 KiB) of JSON to keep beside them. An error lets no one in: the app is told the provider could not judge the answer, and shows it as an error.</td></tr>
 <tr><td><code>Admitted</code></td><td>Once the person let in has added the bot. Greet them; <code>session.Data()</code> is your <code>Verdict.Data</code>.</td></tr>
 <tr><td><code>Messages</code></td><td>For what the person wrote, in order; what arrived while your last call ran comes together. On an error, botkit tells the person <code>Words.Failed</code>.</td></tr>
 <tr><td><code>Removed</code></td><td>Once the person removed the bot, or you called <code>kit.Remove</code>. Delete your own account for them; must be safe to repeat.</td></tr>
@@ -289,7 +289,7 @@ func (bot acme) Removed(ctx context.Context, account string) error {
 <tr><td>People let in</td><td><code>Limits.AdmissionsPerHour</code>, 200 by default; past it, the app is told "too many at once".</td></tr>
 </table>
 <ul>
-<li><b>Coming back from the browser is by hand.</b> After a sign-in in the browser, the person switches back to the Botropolis app themselves, and your page finds out by asking your server. The browser cannot yet hand control straight back to the app.</li>
+<li><b>Coming back from the browser is by hand.</b> After a sign-in in the browser, the person switches back to the Botropolis app themselves, and your page finds out by asking your server. The browser does not hand control straight back to the app.</li>
 <li><b>Your pages stay on your origin.</b> Any other site, a sign-in provider's included, opens in the browser through <code>{"botropolis_gate": "open"}</code>, never inside the frame.</li>
 <li><b>The questions run inside your pages.</b> botkit's gate has no follow-up questions of its own; ask as many as you need in your pages before posting what they gathered.</li>
 <li><b>A refusal is silent.</b> When <code>Validate</code> refuses, the app sends the person back to your pages from the start, the reason never said; your pages can explain what you need before they post.</li>

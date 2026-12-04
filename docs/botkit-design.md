@@ -512,10 +512,10 @@ welcome model judge it, returning what the welcome learned as
     lists every cache (bot, provider, size, when it is deleted), deletes
     one, and clears all, each after a confirmation; removing the bot
     deletes its cache; covered by tests in the app and the CLI.
-11. `docs/bot-developer-guide.html`
-    in botkit, approved by the requester (2026-12-04), who picked
-    *"Approve the guide"* when asked to review the whole guide, a provider's guide to the flow and the SDK, asked for by
-    the requester (2026-12-04): *"let's add a
+11. `docs/bot-developer-guide.html` in botkit, approved by the
+    requester (2026-12-04), who picked *"Approve the guide"* when asked
+    to review the whole guide, a provider's guide to the flow and the
+    SDK, asked for by the requester (2026-12-04): *"let's add a
     docs/bot-developer-guide.html to include the questions and google
     sso examples inside. let's example how the flow and sdk work"*. One
     self-contained page, light and dark, fetching nothing: the gate
@@ -526,8 +526,8 @@ welcome model judge it, returning what the welcome learned as
     bot's three questions as pages, and Google sign-in as pages, its
     sign-in in the browser, the page waiting on the provider's server
     and `Validate` reading the verified profile there, never trusting
-    the page; with what each example cannot do. Linked from the
-    README and `CLAUDE.md`; every API name in it exists in the code.
+    the page; with what each example cannot do. Linked from the README
+    and `CLAUDE.md`; every API name in it exists in the code.
 12. Rotating the seal key while the bot runs (§Rotating the secrets),
     approved by the requester (2026-12-04): `Kit.RotateSealKey` seals
     every new challenge and cache under the new key, and accepts the
