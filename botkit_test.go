@@ -1044,6 +1044,88 @@ func TestNoteAndNotesTellTheirFailures(test *testing.T) {
 	}
 }
 
+// TestTracesReadTheBotsOwnRecords has alice's chat hold traces the bot
+// sent before botkit, as onboarding-bot's welcome and compaction records,
+// among botkit's record of her data, notes, a trace whose text has not
+// arrived, and a deleted trace and a deleted note, their text cleared
+// as freechat clears it: Traces gives the latest of the bot's own,
+// oldest first, whole, reading on past the others, and the newest of
+// more than it keeps; Notes leaves the deleted note; both still leave
+// the deleted ones out from a service that gives their text; Traces
+// refuses a count of none, reads at most 1000, and tells a failed read.
+func TestTracesReadTheBotsOwnRecords(test *testing.T) {
+	var bot *account = newAccount()
+	bot.traces[alice] = []string{"onboarding-bot welcome {}", dataTracePrefix + `{"user":9}`, "onboarding-bot compaction through h1 {}", noteTracePrefix + "one", "", "deleted record", noteTracePrefix + "gone", noteTracePrefix + "two"}
+	bot.deletedTraces = map[string]map[int]bool{alice: {5: true, 6: true}}
+	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
+	var traces []Message
+	var err error
+	if traces, err = personal.Traces(context.Background(), 2); err != nil || len(traces) != 2 {
+		test.Fatalf("traces %+v, %v", traces, err)
+	}
+	if traces[0].Text != "onboarding-bot welcome {}" || traces[1].Text != "onboarding-bot compaction through h1 {}" {
+		test.Errorf("traces %+v", traces)
+	}
+	var each Message
+	for _, each = range traces {
+		if each.Type != MessageTrace || each.From != botAccountIdentifier || each.Hash == "" {
+			test.Errorf("trace %+v", each)
+		}
+	}
+	if !slices.Equal(bot.tracesRead, []int{2, 8}) {
+		test.Errorf("read %v", bot.tracesRead)
+	}
+	bot.tracesRead = nil
+	// the latest 1: reading on to all 8 finds 2 of the bot's own, and the
+	// newer is kept
+	if traces, err = personal.Traces(context.Background(), 1); err != nil || len(traces) != 1 || traces[0].Text != "onboarding-bot compaction through h1 {}" {
+		test.Errorf("the latest 1: %+v, %v", traces, err)
+	}
+	if !slices.Equal(bot.tracesRead, []int{1, 4, 16}) {
+		test.Errorf("read %v", bot.tracesRead)
+	}
+	var notes []Message
+	if notes, err = personal.Notes(context.Background(), 10); err != nil || len(notes) != 2 || notes[0].Text != "one" || notes[1].Text != "two" {
+		test.Errorf("notes %+v, %v", notes, err)
+	}
+	// a service that, unlike freechat, gives a deleted trace's text: the
+	// deleted record and note are still left out
+	bot.keepsDeletedText = true
+	if traces, err = personal.Traces(context.Background(), 2); err != nil || len(traces) != 2 || traces[1].Text != "onboarding-bot compaction through h1 {}" {
+		test.Errorf("with deleted text given: %+v, %v", traces, err)
+	}
+	if notes, err = personal.Notes(context.Background(), 10); err != nil || len(notes) != 2 || notes[0].Text != "one" || notes[1].Text != "two" {
+		test.Errorf("notes with deleted text given: %+v, %v", notes, err)
+	}
+	bot.keepsDeletedText = false
+	if _, err = personal.Traces(context.Background(), 0); err == nil {
+		test.Error("a count of none read")
+	}
+	if _, err = personal.Traces(context.Background(), 100000); err != nil || bot.tracesRead[len(bot.tracesRead)-1] != largestHistory {
+		test.Errorf("read %v, %v", bot.tracesRead, err)
+	}
+	bot.fail("read trace", 1)
+	if _, err = personal.Traces(context.Background(), 5); err == nil {
+		test.Error("a failed read was not told")
+	}
+}
+
+// TestTracesReadAtMostAThousand has alice's chat hold 1001 of the bot's
+// own traces: asked for more, Traces reads and gives the latest 1000.
+func TestTracesReadAtMostAThousand(test *testing.T) {
+	var bot *account = newAccount()
+	var round int
+	for round = 0; round < 1001; round++ {
+		bot.traces[alice] = append(bot.traces[alice], "record "+strconv.Itoa(round))
+	}
+	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
+	var traces []Message
+	var err error
+	if traces, err = personal.Traces(context.Background(), 5000); err != nil || len(traces) != 1000 || traces[0].Text != "record 1" {
+		test.Fatalf("%d traces, %v", len(traces), err)
+	}
+}
+
 // noting is a provider whose Messages keeps each text as a note, then
 // reads its notes back, through the Session botkit made.
 type noting struct {
