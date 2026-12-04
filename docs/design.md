@@ -105,6 +105,23 @@ All by the requester, 2026-12-03, in the task 100 chat.
   a pass, flies to its 1:1 chat's row in the chat list. Approved by the
   requester, 2026-12-04, *"Approve the screen"*.
 
+- **The bot provider data cache: `Data` carried by the app, sealed.**
+  Between botkit's pass and the person's app adding the bot, the chat
+  where `Data()` lives does not exist yet, so a restart of the bot then
+  would lose it. Offered keeping it in the app with a time limit, the
+  person's memory capability, or dropping the restart case, the requester
+  answered (2026-12-04): *"let's do it in the app, sealed. Let's add this
+  as a proper feature called bot provider data cache. we need a setting
+  page to allow the user to list all of those data caches from different
+  providers. the user can delete one specific cache or clear all of them
+  with one button click"*. What was offered: botkit seals `Data` with its
+  seal key, bound to the person's account with an expiry, into the pass;
+  the app keeps it hidden and, right after adding the bot, sends it to
+  the bot as a hidden message; botkit checks the seal, the account and
+  the expiry, and keeps it in the chat as its hidden trace. How long a
+  cache is kept, and its settings page, are drawn in freechat's
+  `docs/ui-designs/` and approved before they are built.
+
 ## Approved design
 
 Its flow is drawn at
@@ -214,7 +231,9 @@ type Handler interface {
   messages are mixed (groups: a later version).
 - Nothing on disk of botkit's own: `Data()` is kept in the person's chat
   as a hidden trace, as the onboarding bot keeps its welcome record
-  today, so it survives a restart and goes when the chat goes.
+  today, so it survives a restart and goes when the chat goes. Until the
+  chat exists, the app carries it, sealed: the bot provider data cache
+  (§Decided).
 - Tested: two people writing at once, each session sees only its own
   messages and history, and model output naming another account cannot
   send to it.
@@ -330,8 +349,10 @@ in each of the three repositories, each its own draft pull request:
 2. **freechat**: the CLI's `gate challenge` carrying the pages' URL,
    `gate answer` signing what they gathered, `gate check` handing it
    back; the app's page step (human-gate.html §7); the send button
-   everywhere something typed is sent; the flight to the 1:1 chat's row.
-   Criteria 6 and 9.
+   everywhere something typed is sent; the flight to the 1:1 chat's row;
+   the bot provider data cache and its settings page, once its screen is
+   approved. Criteria 6, 9 and 10 (10 added at the requester's ask,
+   2026-12-04).
 3. **onboarding-bot**, once botkit's pull request is merged, so it
    imports a tagged botkit: the Guide's three questions as its own pages,
    `Validate`, `Admitted`, `Messages` and `Removed` on botkit, the moved
@@ -354,7 +375,9 @@ criteria before its pull request goes to Kai.
    person let in on botkit's check alone.
 3. Provisioning: a test shows a person let in put on the allowlist and
    the pass returned, and `Admitted` called with a session whose `Data()`
-   is what `Validate` returned, also across a restart between the two.
+   is what `Validate` returned, also across a restart between the two,
+   carried by the bot provider data cache: a cache whose seal, account or
+   expiry does not hold is refused.
 4. Account isolation: a test with two people writing at once shows each
    person's messages reach only their own session, once, in order, those
    waiting together, side by side across people; each session reads and
@@ -386,6 +409,12 @@ criteria before its pull request goes to Kai.
    Continue, the chat box, and every other box that sends typed text;
    covered by tests in the app; on a pass the little bot flies to its
    1:1 chat's row in the chat list.
+10. freechat: the bot provider data cache. The app keeps a pass's sealed
+    `Data` hidden, per provider, and sends it to the bot as a hidden
+    message right after adding it; a settings page lists every provider's
+    cache, deletes one, and clears all with one button; its screen drawn
+    in freechat's `docs/ui-designs/` and approved before it is built;
+    covered by tests in the app and the CLI.
 
 ## Open
 
