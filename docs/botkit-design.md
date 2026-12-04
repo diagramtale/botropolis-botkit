@@ -491,12 +491,11 @@ welcome model judge it, returning what the welcome learned as
 6. freechat: the app opens a challenge's pages in the gate flow, signs
    what they gathered with the proof as one answer, adds the bot and
    opens its chat on the pass, and goes back to the pages on a refusal;
-   with no pages, it answers straight away; covered by tests in
-   the app and the CLI (`gate challenge --pages`, and `gate check`
-   giving back the gathered information the app signed; `gate answer`
-   signs none, the requester, 2026-12-04, asked whether bot programs
-   might sign it from a file: *"Remove it"*), its screen approved before
-   it is built.
+   with no pages, it answers straight away; covered by tests in the app
+   and the CLI (`gate challenge --pages`, and `gate check` giving back
+   the gathered information the app signed; `gate answer` signs none,
+   the requester, 2026-12-04, asked whether bot programs might sign it
+   from a file: *"Remove it"*), its screen approved before it is built.
 7. onboarding-bot imports botkit and no longer has `internal/bot`,
    `internal/harness`, `internal/limits` or the generic half of
    `internal/gate`; `make check` passes, `structure_test.go` included.
