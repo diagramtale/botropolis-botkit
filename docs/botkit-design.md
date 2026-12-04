@@ -440,17 +440,18 @@ err = kit.Handle(botkit.MessageCapabilityProgress, nil)           // removes: ba
 the handler the map holds as it arrives; one already queued for a
 handler stays with it. Events of one type for one person run one at a
 time, in order, on their queue for that type, beside that person's
-`Messages` and their other types; the `Session` given is theirs, with
-their `Data`. These queues are bounded as sessions are, apart from them:
-at most `MostLoaded` loaded, one quiet for `QuietAfter` unloaded; an
-event with no room for its queue is passed over, the person told
-`Words.Busy`. The requester approved these four rules, the queues, not
-counting, the owned types and `Busy` (2026-12-04, *"Approve all four"*).
-A handler's error is logged and the person told, as `Messages`'s is.
-Only an event in the person's direct chat with the bot reaches a
-handler; one in a group, naming no chat, or from the bot itself, is
-left, as a message is. A removal cuts the person's running handlers
-short and drops their queued events.
+`Messages` and their other types, not counted among the person's
+messages a minute; the `Session` given is theirs, with their `Data`.
+These queues are bounded as sessions are, apart from them: at most
+`MostLoaded` loaded, one quiet for `QuietAfter` unloaded; an event with
+no room for its queue is passed over, the person told `Words.Busy`. The
+requester approved these four rules, the queues, not counting, the owned
+types and `Busy` (2026-12-04, *"Approve all four"*). A handler's error
+is logged and the person told, as `Messages`'s is. Only an event in the
+person's direct chat with the bot reaches a handler; one in a group,
+naming no chat, or from the bot itself, is left, as a message is. A
+removal cuts the person's running handlers short and drops their queued
+events.
 
 ### Rotating the secrets
 
