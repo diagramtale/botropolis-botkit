@@ -11,18 +11,21 @@ import (
 
 // largestHistory is the most messages Session.History reads, and the
 // most notes Session.Notes reads.
-const largestHistory int = 500
+const largestHistory int = 1000
 
 // Session acts for one person only: botkit makes it for one account,
 // and no call of it takes another account. Its History reads only the
 // bot's direct chat with that account; its Send, Ask and CallCapability
-// go only to that account.
+// go only to that account, and its Cancel cancels only calls made on that
+// account's app.
 type Session struct {
 	account string
 	data    json.RawMessage
 	bot     botAccount
 	// self is the bot's own account ID, whose traces are its notes.
 	self string
+	// calls are the calls made on each person's app not yet answered.
+	calls *callBook
 }
 
 // Account is the person's account ID.
@@ -48,7 +51,8 @@ func (session *Session) Ask(callContext context.Context, text string, options []
 }
 
 // History is the latest last texts, questions and answers of the bot's
-// direct chat with the person, oldest first, at most 500.
+// direct chat with the person, oldest first, at most 1000; an answer that
+// skipped its question is Skipped.
 func (session *Session) History(callContext context.Context, last int) ([]Message, error) {
 	if last <= 0 {
 		return nil, errors.New("botkit: History needs a count above 0")
@@ -64,7 +68,7 @@ func (session *Session) History(callContext context.Context, last int) ([]Messag
 		if each.Deleted {
 			continue
 		}
-		messages = append(messages, Message{Hash: each.Hash, From: each.From, Type: each.Type, Text: each.Text, Options: each.OptionLabels(), Picked: each.Picked})
+		messages = append(messages, Message{Hash: each.Hash, From: each.From, Type: each.Type, Text: each.Text, Options: each.OptionLabels(), Picked: each.Picked, Skipped: each.Skipped})
 	}
 	return messages, nil
 }
@@ -81,7 +85,7 @@ func (session *Session) Note(callContext context.Context, text string) error {
 }
 
 // Notes are the latest last notes the bot kept with Note in its direct
-// chat with the person, oldest first, at most 500, each of type
+// chat with the person, oldest first, at most 1000, each of type
 // MessageNote; botkit's own record of the person's Data is never one.
 func (session *Session) Notes(callContext context.Context, last int) ([]Message, error) {
 	if last <= 0 {
@@ -149,10 +153,44 @@ func tracesBack(callContext context.Context, bot botAccount, person string, self
 // CallCapability calls one of the person's app's capabilities, with
 // arguments, a JSON object, in the bot's direct chat with them; the
 // call's request ID, under which its progress and result come as
-// Messages.
+// Messages, or events of a handler registered for their types. Cancel
+// takes it until its result has come, among the person's latest 64
+// unanswered calls, while the bot is not restarted and the person has
+// not removed it.
 func (session *Session) CallCapability(callContext context.Context, capability string, arguments json.RawMessage) (string, error) {
 	if len(arguments) == 0 {
 		arguments = json.RawMessage(`{}`)
 	}
-	return session.bot.CallCapability(callContext, session.account, capability, arguments)
+	var request string
+	var err error
+	if request, err = session.bot.CallCapability(callContext, session.account, capability, arguments); err != nil {
+		return "", err
+	}
+	session.calls.made(session.account, request)
+	return request, nil
+}
+
+// errNotThisPersonsCall is a Cancel of a request that is not an
+// unanswered call made on the session's person's app.
+var errNotThisPersonsCall error = errors.New("botkit: no unanswered call of this person's has this request")
+
+// Cancel cancels request, a call made with CallCapability on the
+// person's app whose result has not yet come, such as one they have not
+// allowed in time: the app takes its prompt away. Refused, with nothing
+// cancelled: a request never made, or made for another person; one
+// already answered or cancelled, or being cancelled; one older than the
+// person's latest 64 unanswered calls; any of a person who removed the
+// bot; and one made before the bot was restarted, as calls are kept in
+// memory only. A cancel that fails may be tried again.
+func (session *Session) Cancel(callContext context.Context, request string) error {
+	if !session.calls.claim(session.account, request) {
+		return errNotThisPersonsCall
+	}
+	var err error
+	if err = session.bot.Cancel(callContext, request); err != nil {
+		session.calls.release(session.account, request)
+		return err
+	}
+	session.calls.cancelled(session.account, request)
+	return nil
 }

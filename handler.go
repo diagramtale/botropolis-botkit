@@ -80,6 +80,9 @@ type Message struct {
 	Options []string
 	// Picked are the labels an answer picked, read from the history.
 	Picked []string
+	// Skipped is an answer that skipped its question rather than pick or
+	// say anything, read from the history.
+	Skipped bool
 	// Request is the call a capability's result or progress belongs to.
 	Request string
 	// Output is a capability's result, or its progress.

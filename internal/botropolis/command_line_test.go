@@ -416,3 +416,38 @@ func TestTracesAreReadFromTheEnd(test *testing.T) {
 		test.Errorf("arguments %q", recorded(test, "arguments"))
 	}
 }
+
+// TestCancelNamesTheRequestAndASkippedAnswerIsRead cancels a request, and
+// reads a chat holding an answer that skipped its question.
+func TestCancelNamesTheRequestAndASkippedAnswerIsRead(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
+	var folder string = test.TempDir()
+	test.Setenv("STAND_IN_HISTORY", folder)
+	var err error
+	if err = commandLine.Cancel(context.Background(), "request-7"); err != nil {
+		test.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(folder, "person-1"), []byte(`{"hash":"a1","type":"answer","skipped":true}`+"\n"+`{"hash":"a2","type":"answer","picked":["Mac"]}`+"\n"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	var messages []HistoryMessage
+	if messages, err = commandLine.Latest(context.Background(), "person-1", 2); err != nil {
+		test.Fatal(err)
+	}
+	if len(messages) != 2 || !messages[0].Skipped || messages[1].Skipped {
+		test.Errorf("messages %+v", messages)
+	}
+	if !strings.HasPrefix(recorded(test, "arguments"), "cancel request-7 --profile guide\n") {
+		test.Errorf("arguments %q", recorded(test, "arguments"))
+	}
+}
+
+// TestAFailedCancelIsTold fails the CLI's cancel: Cancel tells an error.
+func TestAFailedCancelIsTold(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
+	test.Setenv("STAND_IN_FAIL", "cancel")
+	var err error = commandLine.Cancel(context.Background(), "request-7")
+	if err == nil {
+		test.Fatal("a failed cancel told no error")
+	}
+}

@@ -5,6 +5,7 @@
 # followed by a line `--`; and its environment in `environment`, after a
 # line `== <arguments>`.
 #   capabilities call ... <capability> ...  prints {"request":"request-<capability>"}
+#   cancel <request>                        prints {"request":"<request>"}
 #   inbox --follow                          records its process ID in `inbox-processes`,
 #                                           prints $STAND_IN_EVENTS (a file), then waits,
 #                                           or ends at once with $STAND_IN_INBOX_ENDS set; with
@@ -81,6 +82,7 @@ case "$1" in
         : > "$made"; echo "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ;;
     esac ;;
   capabilities) printf '{"request":"request-%s"}\n' "$5" ;;
+  cancel) printf '{"request":"%s"}\n' "$2" ;;
   inbox)
     if [ -n "$STAND_IN_EVENTS_AFTER" ]; then
       while [ ! -e "$STAND_IN_EVENTS_AFTER" ]; do sleep 0.05; done
