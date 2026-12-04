@@ -122,9 +122,10 @@ func (session *Session) Notes(callContext context.Context, last int) ([]Message,
 	return notes, nil
 }
 
-// isNote is whether trace is a note kept with Note, not deleted.
+// isNote is whether trace is a note kept with Note; a deleted one is not,
+// as freechat clears a deleted message's text.
 func isNote(trace historyMessage) bool {
-	return !trace.Deleted && strings.HasPrefix(trace.Text, noteTracePrefix)
+	return strings.HasPrefix(trace.Text, noteTracePrefix)
 }
 
 // tracesBack reads the bot's traces in its direct chat with person from

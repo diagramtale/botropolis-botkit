@@ -241,8 +241,10 @@ func (kit *Kit) awaitCache(callContext context.Context, account string) {
 // the bot, what Validate gave, kept from their pass or handed back by
 // their app's bot provider data cache, written into their chat as a
 // hidden trace so a restart finds it, even when Validate gave none, so a
-// person let in again while their chat survives never gets their earlier
-// data; otherwise read from the newest such trace (dataBack). A write or
+// person let in again while their chat survives does not get their earlier
+// data, unless botkit restarted with no data to hand it back (nothing is
+// written then, so their earlier record is read; botkit-design.md);
+// otherwise read from the newest such trace (dataBack). A write or
 // read that fails is tried again until it is done; an error only when
 // callContext ends first.
 func (kit *Kit) dataOf(callContext context.Context, account string, admitted bool) (json.RawMessage, error) {
@@ -306,7 +308,7 @@ const firstDataRead int = 64
 // written after the record: the notes kept since the person was let in.
 func dataBack(callContext context.Context, bot botAccount, person string, self string) (json.RawMessage, error) {
 	var isRecord func(historyMessage) bool = func(trace historyMessage) bool {
-		return !trace.Deleted && strings.HasPrefix(trace.Text, dataTracePrefix)
+		return strings.HasPrefix(trace.Text, dataTracePrefix)
 	}
 	var hasRecord func([]historyMessage) bool = func(read []historyMessage) bool {
 		return slices.ContainsFunc(read, isRecord)

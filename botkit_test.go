@@ -972,6 +972,23 @@ func TestNotesReadPastBotkitsRecords(test *testing.T) {
 	}
 }
 
+// TestNotesStopAtAShortRead has alice's chat hold one trace, botkit's
+// record of her data: asked for 2, Notes reads 2, gets 1, short by one,
+// so the chat holds no more and it reads no further.
+func TestNotesStopAtAShortRead(test *testing.T) {
+	var bot *account = newAccount()
+	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`}
+	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
+	var notes []Message
+	var err error
+	if notes, err = personal.Notes(context.Background(), 2); err != nil || len(notes) != 0 {
+		test.Fatalf("notes %+v, %v", notes, err)
+	}
+	if !slices.Equal(bot.tracesRead, []int{2}) {
+		test.Errorf("read %v", bot.tracesRead)
+	}
+}
+
 // TestNoteAndNotesTellTheirFailures has the trace's send fail, then its
 // read: Note and Notes each return the error.
 func TestNoteAndNotesTellTheirFailures(test *testing.T) {
