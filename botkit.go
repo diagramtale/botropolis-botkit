@@ -1,7 +1,7 @@
 // botkit's API: a provider's Config, New, and the Kit it runs.
 
 // Package botkit is the SDK for third-party Botropolis bots
-// (docs/design.md): the generic workflow every provider needs, so it
+// (docs/botkit-design.md): the generic workflow every provider needs, so it
 // writes only its own logic, a Handler. botkit gates people (a sealed
 // challenge, proof of work and App Attest checked by the `botropolis`
 // CLI, and the provider's Validate judging what its pages gathered),

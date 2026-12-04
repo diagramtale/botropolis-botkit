@@ -21,7 +21,7 @@ bot provider needs, so a provider writes only its own logic:
   succeeds.
 
 The decisions, the design and the acceptance criteria are in
-[`docs/design.md`](docs/design.md), and the parts are in
+[`docs/botkit-design.md`](docs/botkit-design.md), and the parts are in
 [`docs/architecture.md`](docs/architecture.md).
 
 ## Use
@@ -48,8 +48,8 @@ err = kit.Remove(ctx, account)
 whole bot.
 
 botkit needs a `botropolis` CLI whose `gate challenge` takes `--pages`
-and whose `gate check` prints what the pages gathered. That change is in
-freechat, under the same task.
+and whose `gate check` prints what the pages gathered (freechat's
+`docs/human-gate-design.md` §8, The provider's pages).
 
 ## Check
 
@@ -67,3 +67,4 @@ make check   # build, format check, go vet, every test with -race
 - a name that is a single letter or an abbreviation
 - an internal package that imports one not above it in
   [`internal/README.md`](internal/README.md)
+- a closure longer than one line used where it is written, not named

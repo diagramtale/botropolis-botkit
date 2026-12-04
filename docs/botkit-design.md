@@ -1,18 +1,17 @@
 # botkit design: an SDK for third-party Botropolis bots
 
-Written by onboarding-bot-100 (Botropolis task 100) on 2026-12-03, with
-the requester in the task's 1:1 chat. Decisions below are the
-requester's, quoted where they were given in their own words. The design
-under **Approved design** is onboarding-bot-100's proposal, approved by the
-requester on 2026-12-03 (answering "What do you think of the design now?"
-with *"Approve the design"*); what is under **Open** is not yet settled.
+What botkit is for, its decisions, its design and its acceptance
+criteria. Its parts and how they talk: [`architecture.md`](architecture.md);
+using it: the root [`README.md`](../README.md).
+
+Decisions below are the requester's, quoted where they were given in
+their own words. The design under **Approved design** was proposed by
+onboarding-bot-100 and approved by the requester on 2026-12-03
+(answering "What do you think of the design now?" with *"Approve the
+design"*); what is under **Open** is not yet settled.
 
 The requester's ask: *"analyse onboarding bot repo and refactor it. It
 needs to access freechat repo as well"*, for third-party bot providers.
-
-Moved here from onboarding-bot's `docs/botkit-design.md`, with
-[`architecture.md`](architecture.md), at the requester's ask (2026-12-04,
-*"you have to use and switch to botkit repo"*).
 
 ---
 
@@ -35,12 +34,13 @@ and process it."*
 
 ## Decided
 
-All by the requester, 2026-12-03, in the task 100 chat.
+All by the requester, 2026-12-03, unless dated otherwise.
 
 - **The template is a Go library (SDK).** Picked *"A Go library (SDK)"*
   over an HTTP runtime calling the provider's webhook.
-- **It lives in a repository of its own, `github.com/diagramtale/botropolis-botkit`.**
-  Picked *"A new repository of its own"*, then the name *"botkit"*; the
+- **It lives in a repository of its own,
+  `github.com/diagramtale/botropolis-botkit`.** Picked *"A new
+  repository of its own"*, then the name *"botkit"*; the
   requester created the repository as
   `https://github.com/diagramtale/botropolis-botkit.git` on 2026-12-03, so
   that is its module path, and the SDK is still called botkit. The
@@ -127,6 +127,16 @@ All by the requester, 2026-12-03, in the task 100 chat.
   data; at most 8 KB a cache, 64 KB and 16 caches together, the oldest
   deleted first; deleted once handed to the bot, or after 1 hour, the
   seal's expiry.
+- **One instance per bot, its state in memory.** The repository's rule
+  (`AGENTS.md`, *Scalable and fault tolerant*) keeps state that
+  correctness depends on in shared storage. Asked whether botkit may run
+  one instance per bot, as a bot is one Botropolis profile with one
+  `listen`, keeping its limits, the people let in and not yet arrived,
+  removals in progress and loaded sessions in memory (a restart resets
+  the limits; a person's data is in their chat or their app's cache, and
+  a removal is read again from the inbox), the requester picked *"Yes,
+  one instance per bot, state in memory"* (2026-12-04), the rule
+  excepted for botkit.
 
 ## Approved design
 
@@ -173,7 +183,7 @@ account's own signature.
 - **Both valid, or back to the pages.** botkit asks `Validate` only once
   its own check passed, so the provider never judges a script's answer.
   A refusal tells the app to go back to the pages, never saying why, as
-  the gate does today.
+  every refusal of the human gate does.
 - No pages configured: nothing gathered, no `Validate`; botkit's check
   alone decides.
 
@@ -236,10 +246,15 @@ type Handler interface {
 - Direct chats only: botkit ignores group messages, where accounts'
   messages are mixed (groups: a later version).
 - Nothing on disk of botkit's own: `Data()` is kept in the person's chat
-  as a hidden trace, as the onboarding bot keeps its welcome record
-  today, so it survives a restart and goes when the chat goes. Until the
-  chat exists, the app carries it, sealed: the bot provider data cache
-  (§Decided).
+  as a hidden trace, so it survives a restart and goes when the chat
+  goes. Until the chat exists, the app carries it, sealed: the bot
+  provider data cache (§Decided). A write or read of that trace that
+  fails is tried again, after a growing wait, before the `Handler` is
+  called; never is the `Handler` called with the data missing.
+- No event is lost: the done position moves past an event only once it
+  is handled (a failed move tried again), and an inbox line botkit
+  cannot read ends `inbox --follow`, which starts again after the done
+  position, rather than being skipped.
 - Tested: two people writing at once, each session sees only its own
   messages and history, and model output naming another account cannot
   send to it.
@@ -267,14 +282,14 @@ the bot or by the provider calling `kit.Remove(ctx, account)`.
 
 | Repository | What it holds |
 |------------|---------------|
-| `diagramtale/botropolis-botkit` (new) | gating, provisioning, account isolation and termination, a provider's API, an example bot |
+| `diagramtale/botropolis-botkit` | gating, provisioning, account isolation and termination, a provider's API, an example bot |
 | `diagramtale/freechat` | the gate's page step: the app opening the provider's pages in the gate flow, signing what they gathered with the proof, and finishing on the pass or going back to the pages |
 | `diagramtale/onboarding-bot` | its domain only (the Guide's model, prompts, tour, its welcome questions as its gating pages), on botkit |
 
 What moves from onboarding-bot into botkit:
 
-| Today in onboarding-bot | In botkit |
-|-------------------------|-----------|
+| In onboarding-bot | In botkit |
+|-------------------|-----------|
 | `internal/botropolis` | its internal Botropolis client, the Guide-only parts left behind |
 | `internal/bot` | provisioning, isolation and termination: routes events to the `Handler` |
 | `internal/harness` | isolation: sessions of `Event`s, not of `turn.TurnHappening` |
@@ -284,47 +299,57 @@ What moves from onboarding-bot into botkit:
 
 What stays in onboarding-bot: `model`, `prompts`, `openrouter`,
 `agentloop`, `turn`, `tour`, `welcome`, and a `Handler` joining them to
-botkit. Two couplings that block this today are cut: `bot` and `harness`
-import `turn.TurnHappening`, and `gate` calls `welcome` directly.
+botkit. Two couplings are cut: `bot` and `harness` import
+`turn.TurnHappening`, and `gate` calls `welcome` directly.
 
 ### botkit's API, as a provider writes it
 
 ```go
 kit, err := botkit.New(botkit.Config{
-    Profile:   "my-bot",                       // the bot's Botropolis profile
-    CLI:       "/usr/local/bin/botropolis",
-    SealKey:   sealKey,                        // from the environment
-    Pages:     "https://example.com/start",   // "" for no pages of its own
-    Sessions:  botkit.SessionConfig{MostLoaded: 500, QuietAfter: 10 * time.Minute},
-    Limits:    botkit.LimitConfig{MessagesPerMinute: 20, AdmissionsPerHour: 200},
+    Profile:  "my-bot",                     // the bot's Botropolis profile
+    CLI:      "/usr/local/bin/botropolis",
+    Password: password,                     // opens the profile's keys
+    Gate:     "https://example.com/gate",   // where GateHandler is served
+    SealKey:  sealKey,                      // 64 hex digits, from the environment
+    Pages:    "https://example.com/start",  // "" for no pages of its own
+    Sessions: botkit.SessionConfig{MostLoaded: 500, QuietAfter: 10 * time.Minute},
+    Limits:   botkit.LimitConfig{MessagesPerMinute: 20, AdmissionsPerHour: 200},
 }, myHandler)
 
-http.Handle("/gate/", kit.GateHandler())  // the address the app calls
+// GateHandler serves /challenge and /answer relative to where it is
+// mounted: under Config.Gate, its prefix stripped
+http.Handle("/gate/", http.StripPrefix("/gate", kit.GateHandler()))
 go kit.Run(ctx)
 
 // When the provider closes a person's account itself:
 err = kit.Remove(ctx, account)
 ```
 
+`Profile`, `CLI`, `Password`, `Gate` and `SealKey` are required; the rest
+take their defaults when left out. `Remove` returns nil only once the
+person is removed and `Removed` has returned nil; it returns `ctx`'s
+error when `ctx` ends first, as when the provider's process stops, and
+the provider calls it again, as `Removed` is safe to repeat: a contact
+already gone counts as removed. The API has no other call taking an
+account ID.
+
 ### The gate's page step (freechat)
 
-Today's gate asks free-text questions in the app's own screens, the
-provider's context carried sealed in the challenge. The page step puts
-the provider's pages in their place:
+The human gate without pages asks free-text questions in the app's own
+screens, the provider's context carried sealed in the challenge. The
+page step puts the provider's pages in their place:
 
 1. The app opens the gate link and fetches the challenge from the gate
-   address, as today. botkit's challenge carries the `Pages` URL, or none.
+   address. botkit's challenge carries the `Pages` URL, or none.
 2. With pages, the app opens them full screen inside the gate flow and,
    meanwhile, solves the work. The pages talk to the provider's own
    server as they like; when they are done, they hand the app what they
-   gathered (a JSON object, at most 8 KiB, the gate's context limit
-   today).
+   gathered (a JSON object, at most 8 KiB, the gate's context limit).
 3. The app signs the account, the proof and the gathered information as
-   one answer and sends it to the gate address, as today's answer.
-4. botkit checks it, then calls `Validate`. Both valid: the pass, as
-   today's `{"passed": true, "bot", ...}`, and the app adds the bot and
-   opens its chat. Not: the app goes back to the pages, with a fresh
-   challenge.
+   one answer and sends it to the gate address.
+4. botkit checks it, then calls `Validate`. Both valid: the pass,
+   `{"passed": true, "bot", ...}`, and the app adds the bot and opens its
+   chat. Not: the app goes back to the pages, with a fresh challenge.
 
 Its exact protocol (how the pages hand the app what they gathered, and
 are told to start again), and the app's screen (the pages in the gate
@@ -337,42 +362,15 @@ and approved before it is built.
 Its experience stays as it is. Its pages are its three questions, moved
 from the app's native question screens: the Guide's harness asks them,
 the pages hand the app the conversation, and its `Validate` has its
-welcome model judge it as today, returning what the welcome learned as
+welcome model judge it, returning what the welcome learned as
 `data`; its `Admitted` greets the person with it.
-
-## Implementation plan
-
-*Proposed by onboarding-bot-100, 2026-12-04, to be confirmed by the
-requester with the criteria below.* One branch, `devteam/onboarding-bot-100`,
-in each of the three repositories, each its own draft pull request:
-
-1. **botkit** (`botropolis-botkit`): the Go module; `internal/botropolis`
-   wrapping the CLI behind an interface the tests fake; `internal/gate`,
-   `inbox`, `session` and `limits`; the root package's API; the echo bot
-   in `examples/echo`; its README, CLAUDE.md and AGENTS.md made botkit's,
-   and [`architecture.md`](architecture.md) moved there as
-   `docs/architecture.md`; `make check` and CI. Criteria 1 to 5.
-2. **freechat**: the CLI's `gate challenge` carrying the pages' URL,
-   `gate answer` signing what they gathered, `gate check` handing it
-   back; the app's page step (human-gate.html §7); the send button
-   everywhere something typed is sent; the flight to the 1:1 chat's row;
-   the bot provider data cache and its settings page, once its screen is
-   approved. Criteria 6, 9 and 10 (10 added at the requester's ask,
-   2026-12-04).
-3. **onboarding-bot**, once botkit's pull request is merged, so it
-   imports a tagged botkit: the Guide's three questions as its own pages,
-   `Validate`, `Admitted`, `Messages` and `Removed` on botkit, the moved
-   packages deleted. Criteria 7 and 8.
-
-botkit and freechat are built side by side; each is tested against its
-criteria before its pull request goes to Kai.
 
 ## Acceptance criteria
 
-1. botkit is a Go module at `github.com/diagramtale/botropolis-botkit` with the API
-   above, each exported item with a docstring, and an example echo bot in
-   its repository; it has nothing provider-specific (no sign-up, survey
-   or question of its own).
+1. botkit is a Go module at `github.com/diagramtale/botropolis-botkit`
+   with the API above, each exported item with a docstring, and an
+   example echo bot in its repository; it has nothing provider-specific
+   (no sign-up, survey or question of its own).
 2. Gating: a test shows the gate refusing a missing, forged, reused or
    expired signed answer, or one whose gathered information was changed
    after signing, and enforcing its limits, never calling `Validate` for
@@ -399,7 +397,7 @@ criteria before its pull request goes to Kai.
 6. freechat: the app opens a challenge's pages in the gate flow, signs
    what they gathered with the proof as one answer, adds the bot and
    opens its chat on the pass, and goes back to the pages on a refusal;
-   with no pages, it answers straight away as today; covered by tests in
+   with no pages, it answers straight away; covered by tests in
    the app and the CLI (`gate challenge`, `gate check`, `gate answer`
    carrying the gathered information), its screen approved before it is
    built.

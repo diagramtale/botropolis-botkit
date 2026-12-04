@@ -23,7 +23,7 @@ const dataTracePrefix string = "botkit-data "
 // handle acts on one event, in the order the inbox gives them; one begun
 // already, or behind the done position, is passed over. A message, a
 // cache or a capability's answer in a group is not one person's, and is
-// left (docs/design.md §3); a capability's answers count among the
+// left (docs/botkit-design.md §3); a capability's answers count among the
 // person's few messages a minute, those past it left unsaid.
 func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) {
 	if !kit.ledger.Begin(each.Identifier) {

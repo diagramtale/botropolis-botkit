@@ -18,9 +18,10 @@ and conventions live there, beside its code (Iron Law 13).
 ## Whose Decision Is It
 
 These rules are **carried over from the owner's earlier projects**
-(`CobbleStockDesktop`, Diagram Tale, freechat, then onboarding-bot), where
-they were written after being broken: an agent recorded a design choice as *"Decided"* after
-offering the owner options and getting an answer to none of them.
+(`CobbleStockDesktop`, Diagram Tale, freechat, then onboarding-bot),
+where they were written after being broken: an agent recorded a design
+choice as *"Decided"* after offering the owner options and getting an
+answer to none of them.
 
 1. **An unanswered question stays open.** If the reply does not address what you
    asked, it is unresolved — not settled by default, and not settled by your own
@@ -45,7 +46,8 @@ offering the owner options and getting an answer to none of them.
 
 **Technical decisions — the owner agrees before they are written as decided.**
 Language, runtime, dependencies, how botkit reaches Botropolis, its public
-API, storage, security boundaries, anything that changes what botkit *is*. Three tests, and one is enough:
+API, storage, security boundaries, anything that changes what botkit *is*.
+Three tests, and one is enough:
 
 - Would it be recorded as a design decision in `docs/adr.md` or a design doc?
 - Is it hard or expensive to reverse once code depends on it?
@@ -77,8 +79,8 @@ onboarding bot (`onboarding-bot`) is botkit's first user.
 
 ### Current state
 
-The first version is being built (Botropolis task 100): the module, its
-API and the echo example, described in [`docs/design.md`](docs/design.md).
+The first version: the module, its API and the echo example, described
+in [`docs/botkit-design.md`](docs/botkit-design.md).
 
 ---
 
@@ -87,14 +89,14 @@ API and the echo example, described in [`docs/design.md`](docs/design.md).
 > **Rule:** Each fact lives in exactly one place. Follow the links; do not infer
 > from secondary sources.
 
-| Topic                                     | Canonical Source                                                       |
-|-------------------------------------------|------------------------------------------------------------------------|
-| Working rules (constitution)              | [`AGENTS.md`](AGENTS.md)                                               |
-| Documentation taxonomy                    | [`docs/documentation-rules.md`](docs/documentation-rules.md)           |
-| Codebase maintenance                      | [`docs/codebase-maintenance-guide.md`](docs/codebase-maintenance-guide.md) (draft) |
-| botkit: decisions, design, acceptance criteria (task 100) | [`docs/design.md`](docs/design.md)                     |
-| Architecture: parts and how they talk     | [`docs/architecture.md`](docs/architecture.md)                         |
-| Using botkit: a provider's quick start    | [`README.md`](README.md)                                               |
+| Topic                                          | Canonical Source                                                                   |
+|------------------------------------------------|------------------------------------------------------------------------------------|
+| Working rules (constitution)                   | [`AGENTS.md`](AGENTS.md)                                                           |
+| Documentation taxonomy                         | [`docs/documentation-rules.md`](docs/documentation-rules.md)                       |
+| Codebase maintenance                           | [`docs/codebase-maintenance-guide.md`](docs/codebase-maintenance-guide.md) (draft) |
+| botkit: decisions, design, acceptance criteria | [`docs/botkit-design.md`](docs/botkit-design.md)                                   |
+| Architecture: parts and how they talk          | [`docs/architecture.md`](docs/architecture.md)                                     |
+| Using botkit: a provider's quick start         | [`README.md`](README.md)                                                           |
 
 Create each further canonical doc when there is real content for it, per
 [`docs/documentation-rules.md`](docs/documentation-rules.md) — not as an empty

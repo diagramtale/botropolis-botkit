@@ -2,7 +2,7 @@
 // provider's service): a sealed challenge, naming the provider's pages
 // when it has them, and each answer checked, judged and let in.
 
-// Package gate serves botkit's gating (docs/design.md §1, Gating): POST
+// Package gate serves botkit's gating (docs/botkit-design.md §1, Gating): POST
 // /challenge takes {"account"} and answers a sealed challenge, naming the
 // provider's pages when it has them; POST /answer takes the answer as the
 // app sends it, has `gate check` check it (the account's signature, the

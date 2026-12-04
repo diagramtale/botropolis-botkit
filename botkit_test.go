@@ -1,5 +1,5 @@
 // Tests of botkit's provisioning, account isolation and termination
-// (docs/design.md, acceptance criteria 3, 4 and 5), on the bot's account
+// (docs/botkit-design.md, acceptance criteria 3, 4 and 5), on the bot's account
 // in memory and a provider recording every call.
 
 package botkit

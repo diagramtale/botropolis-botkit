@@ -9,7 +9,7 @@ import (
 
 // Handler is a provider's own logic: botkit calls it for gating,
 // provisioning, each person's messages and termination
-// (docs/design.md §3, Account isolation).
+// (docs/botkit-design.md §3, Account isolation).
 type Handler interface {
 	// Validate judges what the provider's pages gathered, signed by the
 	// account: whether to let the person in, and the data to keep beside

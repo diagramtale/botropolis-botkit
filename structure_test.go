@@ -1,6 +1,6 @@
 // Structural checks of the repository's Go files, tests included: each
 // begins with its docstring and every exported item has one
-// (docs/design.md, acceptance criterion 1); every variable's type is
+// (docs/botkit-design.md, acceptance criterion 1); every variable's type is
 // written; no name is a single letter or an abbreviation (AGENTS.md
 // §Code Quality); and each internal package imports only those above it
 // in internal/README.md.

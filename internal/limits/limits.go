@@ -3,7 +3,7 @@
 // a person's messages a minute.
 
 // Package limits holds gating's and isolation's limits in memory only
-// (docs/design.md §The four parts): nothing about a person is written; a
+// (docs/botkit-design.md §The four parts): nothing about a person is written; a
 // restart forgets them.
 package limits
 

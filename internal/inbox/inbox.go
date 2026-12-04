@@ -1,7 +1,7 @@
 // The done position: moved past an event only once it, and every event
 // before it, is handled.
 
-// Package inbox keeps the bot's done position (docs/design.md §3, Account
+// Package inbox keeps the bot's done position (docs/botkit-design.md §3, Account
 // isolation): Botropolis keeps it, and `inbox --follow` starts after it on
 // a restart, so it moves past an event only once that event and every one
 // before it is handled, and a restart reads again what was not. An event

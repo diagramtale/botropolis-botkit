@@ -1,4 +1,4 @@
-// Tests of the gate (docs/design.md, acceptance criterion 2), with
+// Tests of the gate (docs/botkit-design.md, acceptance criterion 2), with
 // stand-ins of the check, the provider's Validator, the admission and the
 // limits. The checks themselves (the account's signature over the
 // challenge, the proof and the gathered information, App Attest, single

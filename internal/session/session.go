@@ -2,7 +2,7 @@
 // queue; unloaded when quiet; dropped when the person goes.
 
 // Package session keeps a session for each person talking with the bot
-// (docs/design.md §3, Account isolation), keyed by their account ID. A
+// (docs/botkit-design.md §3, Account isolation), keyed by their account ID. A
 // session starts at the person's first event and runs their events one
 // batch at a time from its own queue, what waits while a batch runs taken
 // together as the next; different people's run side by side. A session
