@@ -378,3 +378,107 @@ func TestAFailedChangeKeepsThePassword(test *testing.T) {
 		test.Fatalf("a later command's environment: %q", sends)
 	}
 }
+
+// TestAChangeThroughTheCommandLineGivesUpWhenItsContextEnds calls
+// ChangePassword while a long run never ends: it gives up with its
+// context's cause, `account password` never run.
+func TestAChangeThroughTheCommandLineGivesUpWhenItsContextEnds(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "the-old")
+	var stop func()
+	var err error
+	if _, _, stop, err = commandLine.password.forLongRun(context.Background()); err != nil {
+		test.Fatal(err)
+	}
+	defer stop()
+	var changeContext context.Context
+	var cancel context.CancelFunc
+	changeContext, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err = commandLine.ChangePassword(changeContext, "the-new"); !errors.Is(err, context.DeadlineExceeded) {
+		test.Fatalf("error %v", err)
+	}
+	if _, err = os.Stat(filepath.Join(os.Getenv("STAND_IN_RECORDS"), "arguments")); !errors.Is(err, os.ErrNotExist) {
+		test.Fatalf("a command ran: %v", err)
+	}
+}
+
+// TestTwoChangesAtOnceRunOneAfterTheOther starts two changes while a long
+// run holds them back: once it ends, both are made, one relocking after
+// the other, the second from the first's new password.
+func TestTwoChangesAtOnceRunOneAfterTheOther(test *testing.T) {
+	var held *password = newPassword("the-old")
+	var stop func()
+	var err error
+	if _, _, stop, err = held.forLongRun(context.Background()); err != nil {
+		test.Fatal(err)
+	}
+	var lock sync.Mutex
+	var relocking int
+	var currents []string
+	var relock func(current string) error = func(current string) error {
+		lock.Lock()
+		relocking++
+		var overlapped bool = relocking > 1
+		currents = append(currents, current)
+		lock.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		lock.Lock()
+		relocking--
+		lock.Unlock()
+		if overlapped {
+			return errors.New("two relocks at once")
+		}
+		return nil
+	}
+	var changeContext context.Context
+	var cancel context.CancelFunc
+	changeContext, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var changes sync.WaitGroup
+	var failures [2]error
+	var values [2]string = [2]string{"the-first", "the-second"}
+	var changeTo func(index int) = func(index int) {
+		defer changes.Done()
+		failures[index] = held.change(changeContext, values[index], relock)
+	}
+	changes.Add(2)
+	go changeTo(0)
+	go changeTo(1)
+	time.Sleep(50 * time.Millisecond)
+	stop()
+	changes.Wait()
+	if failures[0] != nil || failures[1] != nil {
+		test.Fatalf("errors %v", failures)
+	}
+	held.state.Lock()
+	var final string = held.value
+	held.state.Unlock()
+	if len(currents) != 2 || currents[0] != "the-old" || (currents[1] != "the-first" && currents[1] != "the-second") || currents[1] == final {
+		test.Fatalf("relocked from %q, the password now %q", currents, final)
+	}
+}
+
+// TestAWrongCurrentPasswordFailsTheChange has the keys under a password
+// botkit does not run with: `account password` fails, asked again with
+// the new one too, the keys are left as they were, and later commands
+// still run with the password before.
+func TestAWrongCurrentPasswordFailsTheChange(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "the-old")
+	var err error
+	if err = os.WriteFile(filepath.Join(os.Getenv("STAND_IN_RECORDS"), "keys-under"), []byte("another"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	if err = commandLine.ChangePassword(context.Background(), "the-new"); err == nil || !strings.Contains(err.Error(), "wrong password") {
+		test.Fatalf("error %v", err)
+	}
+	if recorded(test, "keys-under") != "another" {
+		test.Fatalf("the keys are under %q", recorded(test, "keys-under"))
+	}
+	if err = commandLine.Send(context.Background(), "person-1", "hello"); err != nil {
+		test.Fatal(err)
+	}
+	var sends []string = runEnvironments(test, "send")
+	if len(sends) != 1 || !strings.Contains(sends[0], "BOTROPOLIS_PASSWORD=the-old\n") {
+		test.Fatalf("a later command's environment: %q", sends)
+	}
+}

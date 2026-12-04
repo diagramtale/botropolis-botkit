@@ -27,12 +27,13 @@
 #   account password                        records in `overlaps` each `listen` or `inbox --follow`
 #                                           still running, and a slow run not yet ended; fails
 #                                           unless its password or the new one opens the keys,
-#                                           the one in `keys-under` (any, before the first change), then
-#                                           writes the new one there, as the CLI locks the keys
-#                                           under it; after the write, with $STAND_IN_KEYCHAIN_REFUSES
-#                                           set, fails every run, as the CLI does when the
-#                                           Keychain refuses; with $STAND_IN_TIMES_OUT_ONCE set,
-#                                           fails its first run, as one whose time ran out
+#                                           the one in `keys-under` (any, before the first
+#                                           change), then writes the new one there, as the CLI
+#                                           locks the keys under it; after the write, with
+#                                           $STAND_IN_KEYCHAIN_REFUSES set, fails every run, as
+#                                           the CLI does when the Keychain refuses; with
+#                                           $STAND_IN_TIMES_OUT_ONCE set, fails its first run,
+#                                           as one whose time ran out
 # A run whose arguments hold $STAND_IN_FAIL fails, saying "stand-in failure".
 # A run whose arguments hold $STAND_IN_SLOW takes 0.3 seconds, marked
 # running by `slow-running` meanwhile.

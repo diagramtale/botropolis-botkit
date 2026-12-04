@@ -6,6 +6,7 @@ package botkit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -321,14 +322,23 @@ func TestABadOrRepeatedKeyIsRefused(test *testing.T) {
 }
 
 // TestKitChangePasswordChangesTheBotsPassword changes the password through
-// the Kit while it runs: an empty one refused, a failure returned, a good
-// one passed to the bot's account.
+// the Kit while it runs: an empty one refused, one whose context has
+// ended given up with its cause, a failure returned, a good one passed to
+// the bot's account.
 func TestKitChangePasswordChangesTheBotsPassword(test *testing.T) {
 	var bot *account = newAccount()
 	var run running = start(test, bot, newProvider(), passing(alice), Config{})
 	var err error
 	if err = run.kit.ChangePassword(context.Background(), ""); err == nil {
 		test.Error("an empty password taken")
+	}
+	var ended context.Context
+	var end context.CancelCauseFunc
+	ended, end = context.WithCancelCause(context.Background())
+	var givenUp error = errors.New("the admin gave up")
+	end(givenUp)
+	if err = run.kit.ChangePassword(ended, "fresh"); !errors.Is(err, givenUp) {
+		test.Errorf("a change whose context ended: %v", err)
 	}
 	bot.fail("account password", 1)
 	if err = run.kit.ChangePassword(context.Background(), "fresh"); err == nil {

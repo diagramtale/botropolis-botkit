@@ -516,9 +516,9 @@ func (kit *Kit) RotateSealKey(newSealKey string) error {
 // error, whether the keys changed is unknown, and they may already be
 // under newPassword, as when the Keychain refuses it: the provider
 // calls it again with the same newPassword, or restarts with it. It
-// waits for the Handler's calls running to return, giving up when
-// callContext ends, so it is called from outside them: from a Handler
-// method it would wait on itself until callContext ended.
+// waits for `listen`, `inbox --follow` and any command of the bot's
+// running to end, giving up when callContext ends; a Handler method may
+// call it, as events are handled apart from `inbox --follow`.
 func (kit *Kit) ChangePassword(callContext context.Context, newPassword string) error {
 	if newPassword == "" {
 		return errors.New("botkit: a new password is needed")

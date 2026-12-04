@@ -195,10 +195,14 @@ func (bot *account) donePosition() int64 {
 }
 
 // ChangePassword records the new password, failing when "account
-// password" is set to fail.
-func (bot *account) ChangePassword(_ context.Context, newPassword string) error {
+// password" is set to fail, or with callContext's cause once it has
+// ended, as the change gives up then.
+func (bot *account) ChangePassword(callContext context.Context, newPassword string) error {
 	bot.lock.Lock()
 	defer bot.lock.Unlock()
+	if callContext.Err() != nil {
+		return context.Cause(callContext)
+	}
 	if bot.failing("account password") {
 		return errors.New("botropolis account password: exit status 1")
 	}
