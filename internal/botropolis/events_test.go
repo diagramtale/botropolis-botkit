@@ -109,6 +109,7 @@ func TestAnOversizedLineWithNoReadableIdentifierIsRefused(test *testing.T) {
 		`{"id":4,"text":"` + filler + `","id":5}`:                                           "its ID or author written twice",
 		`{"id":4,"id":5,"from":"` + author + `","text":"` + filler + `"}`:                   "its ID or author written twice",
 		`{"from":"` + author + `","from":"` + planted + `","id":4,"text":"` + filler + `"}`: "its ID or author written twice",
+		`{"from":"` + author + `","from":"` + planted + `","text":"` + filler + `"}`:        "its ID or author written twice",
 		`{"id":0,"text":"` + filler + `"}`:                                                  "its ID unreadable",
 		`{"id":-4,"text":"` + filler + `"}`:                                                 "its ID unreadable",
 		`{"id":"4","text":"` + filler + `"}`:                                                "its ID unreadable",
