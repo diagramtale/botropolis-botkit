@@ -118,9 +118,15 @@ All by the requester, 2026-12-03, in the task 100 chat.
   seal key, bound to the person's account with an expiry, into the pass;
   the app keeps it hidden and, right after adding the bot, sends it to
   the bot as a hidden message; botkit checks the seal, the account and
-  the expiry, and keeps it in the chat as its hidden trace. How long a
-  cache is kept, and its settings page, are drawn in freechat's
-  `docs/ui-designs/` and approved before they are built.
+  the expiry, and keeps it in the chat as its hidden trace. Then, at the
+  requester's ask (2026-12-04): *"Also we need to add a size limit cap to
+  the data cache so that no one can store huge amount of data
+  maliciously. a new page in freechat for it"*. Its screens and rules are
+  freechat's `docs/ui-designs/provider-data-cache.html`, approved by the
+  requester (2026-12-04, *"Approve the screens"*): Settings › Provider
+  data; at most 8 KB a cache, 64 KB and 16 caches together, the oldest
+  deleted first; deleted once handed to the bot, or after 1 hour, the
+  seal's expiry.
 
 ## Approved design
 
@@ -409,12 +415,15 @@ criteria before its pull request goes to Kai.
    Continue, the chat box, and every other box that sends typed text;
    covered by tests in the app; on a pass the little bot flies to its
    1:1 chat's row in the chat list.
-10. freechat: the bot provider data cache. The app keeps a pass's sealed
-    `Data` hidden, per provider, and sends it to the bot as a hidden
-    message right after adding it; a settings page lists every provider's
-    cache, deletes one, and clears all with one button; its screen drawn
-    in freechat's `docs/ui-designs/` and approved before it is built;
-    covered by tests in the app and the CLI.
+10. freechat: the bot provider data cache (`provider-data-cache.html`).
+    The app keeps a pass's sealed `Data` hidden, one per bot, and sends it
+    to the bot as a hidden message right after adding it, then deletes
+    it; one not handed over within 1 hour is deleted; at most 8 KB a
+    cache (a larger one not kept, the person still let in), 64 KB and 16
+    caches together, the oldest deleted first; Settings › Provider data
+    lists every cache (bot, provider, size, when it is deleted), deletes
+    one, and clears all, each after a confirmation; removing the bot
+    deletes its cache; covered by tests in the app and the CLI.
 
 ## Open
 
