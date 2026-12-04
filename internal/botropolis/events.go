@@ -25,8 +25,7 @@ const (
 	EventCapabilityProgress string = "capability_progress"
 	// EventOversized is botkit's own, never the CLI's: an event whose line
 	// is past largestLine, read only for its own top-level ID and author,
-	// so it is
-	// passed over rather than holding the inbox (the requester,
+	// so it is passed over rather than holding the inbox (the requester,
 	// 2026-12-04: "Skip the unreadable line").
 	EventOversized string = "oversized"
 )
@@ -121,8 +120,8 @@ func readLine(reader *bufio.Reader) ([]byte, *topLevelScanner, error) {
 
 // oversizedEvent is the event an oversized line names by its own
 // top-level "id" and "from", never by those inside its content; an error
-// when it names no ID, or one more than once, as nothing can then mark it
-// done.
+// when it names no ID, or either of them more than once, as nothing can
+// then tell which event it is.
 func oversizedEvent(scanner *topLevelScanner) (InboxEvent, error) {
 	var written []byte
 	var found bool

@@ -8,9 +8,11 @@
 // app sends it, has `gate check` check it (the account's signature, the
 // proof of work, App Attest, single use, expiry), and only then asks the
 // provider's Validator to judge what the pages gathered, as the check
-// gave it back, signed by the account; an answer without it, which `gate
-// check` passes, is refused before the Validator is asked. Both valid: the person is let in,
-// answering {"passed": true, "bot", "contacts", "bundle": null}. Either
+// gave it back, signed by the account; an answer without it, or with
+// anything but a JSON object, which `gate check` passes, is refused
+// before the Validator is asked or a place taken under the hour's cap.
+// Both valid: the person is let in, answering {"passed": true, "bot",
+// "contacts", "bundle": null}. Either
 // not: {"passed": false}, its reason never said, which sends the app back
 // to the pages with a fresh challenge. Status 429 is the limits'; 503,
 // the provider's Validator or the admission failing. Nothing about the
@@ -156,7 +158,8 @@ func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	// `gate check` passes an answer to a challenge naming pages without
-	// what they gathered: never what the app sends, so refused here
+	// what they gathered as a JSON object: never what the app sends, so
+	// refused here, before a place is taken.
 	if gate.Pages != "" && !isObject(checked.Gathered) {
 		gate.Log.Info("an answer without what the pages gathered refused", "account", checked.Account)
 		writeJSON(writer, refused)

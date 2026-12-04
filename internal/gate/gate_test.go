@@ -150,10 +150,12 @@ func (made fixture) post(test *testing.T, path string, body string) (int, string
 // signature, a reused or expired challenge, gathered information changed
 // after signing, App Attest refused, each naming a real account and what
 // was gathered as the check reads them; a pass naming no account ID; no
-// JSON; and a pass with nothing the pages gathered, or not an object. Each answers {"passed": false}, sending the
-// app back to the pages, and the provider is never asked.
+// JSON; and a pass with nothing the pages gathered, or not an object.
+// Each answers {"passed": false}, sending the app back to the pages, the
+// provider never asked and the hour's one place left, so a valid answer
+// after them all still passes.
 func TestEveryRefusedAnswerKeepsThePersonOutAndNeverReachesTheProvider(test *testing.T) {
-	var made fixture = newFixture("https://provider.test/start", 10, 10)
+	var made fixture = newFixture("https://provider.test/start", 1, 10)
 	var answers []string = []string{
 		``,
 		`{"refused":"signature"}`,
@@ -181,6 +183,10 @@ func TestEveryRefusedAnswerKeepsThePersonOutAndNeverReachesTheProvider(test *tes
 	}
 	if len(made.judge.asked) != 0 || len(made.admissions.admitted) != 0 {
 		test.Errorf("asked %v, admitted %v", made.judge.asked, made.admissions.admitted)
+	}
+	var status int
+	if status, _ = made.post(test, "/answer", `{"gathered":{"ok":true}}`); status != http.StatusOK || len(made.admissions.admitted) != 1 {
+		test.Errorf("a valid answer after the refused ones: %d, admitted %v", status, made.admissions.admitted)
 	}
 }
 

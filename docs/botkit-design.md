@@ -151,11 +151,12 @@ parts are in [`architecture.md`](architecture.md).
    questions), the app quietly fetches botkit's sealed challenge.
 3. The app solves the proof of work and App Attest, and signs the
    account, the proof and the gathered information as one answer.
-4. botkit checks it, an answer with no gathered information refused,
-   as `gate check` does not require it; the provider's `Validate`
-   judges the gathered information. Both valid: botkit admits the person, and the app adds
-   the bot by itself and opens its chat, where the bot's first message is
-   waiting. Either not: back to the pages.
+4. botkit checks it, an answer whose gathered information is missing
+   or not a JSON object refused, as `gate check` does not require it;
+   the provider's `Validate` judges the gathered information. Both
+   valid: botkit admits the person, and the app adds the bot by itself
+   and opens its chat, where the bot's first message is waiting. Either
+   not: back to the pages.
 
 A provider with no pages has nothing gathered and no `Validate`: one tap,
 the proof, and the chat opens.
@@ -264,8 +265,8 @@ type Handler interface {
   those a sender writes inside its content, logs an Error naming the
   person's account and the event, and moves the done position past it;
   only that event is lost, and the `Handler` never hears of it. One that
-  names no event number of its own, or names it twice, ends
-  `inbox --follow` as an unreadable line does. Decided by the requester
+  names no event number of its own, or names its number or its author
+  twice, ends `inbox --follow` as an unreadable line does. Decided by the requester
   (2026-12-04): *"Skip the unreadable line"*.
 - Tested: two people writing at once, each session sees only its own
   messages and history, and model output naming another account cannot
