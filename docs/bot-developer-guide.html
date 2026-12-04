@@ -141,7 +141,7 @@ err = kit.Handle(botkit.MessageCapabilityProgress, progress) // at any time, bef
 err = kit.Handle(botkit.MessageCapabilityProgress, nil)      // removes it: back to Messages</code></pre>
 <ul>
 <li><code>Config.Events</code> and <code>kit.Handle</code> fill one map; <code>Handle</code> replaces a type's handler, and with <code>nil</code> removes it. It is safe from any goroutine, a handler's included.</li>
-<li>A person's events of one type run one at a time, in order, in their <code>Session</code>; they are not counted among their messages a minute. At most <code>Sessions.MostLoaded</code> person-and-type lanes are loaded at once, apart from the sessions; an event with no room is told <code>Words.Busy</code> and passed over.</li>
+<li>A person's events of one type run one at a time, in order, in their <code>Session</code>; they are not counted among their messages a minute. At most <code>Sessions.MostLoaded</code> of these queues, one for each person and event type, are loaded at once, apart from the sessions; an event with no room is passed over, and the person is told <code>Words.Busy</code>.</li>
 <li>Chat messages and contact events are botkit's own: a handler for <code>message</code>, <code>contact_accepted</code>, <code>contact_removed</code> or <code>oversized</code> is refused with an error.</li>
 <li>A handler's error is logged and the person told <code>Words.Failed</code>, as with <code>Messages</code>. Only an event in the person's direct chat with the bot reaches a handler: one in a group, naming no chat, or from the bot itself is left.</li>
 </ul>

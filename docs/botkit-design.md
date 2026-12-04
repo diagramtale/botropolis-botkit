@@ -160,15 +160,16 @@ All by the requester, 2026-12-03, unless dated otherwise.
   registered, they answered *"Config for the constructor at
   bootstrapping with `new` method to register at runtime dynamically
   both are saved into the same event handling map"*, and picked *"Build
-  it"* for the API below (2026-12-04). An event of a registered type goes
-  to its handler as it arrives, never behind `Messages`, one at a time
-  per person and type, not counted among the person's messages a
-  minute; a type with no handler goes to `Messages`. botkit keeps chat
-  messages and contact events its own: a handler for one is refused.
-  Proposed by onboarding-bot-100, beyond what the requester chose: a
-  lane per person and type, so one type's events run in order apart
-  from another's; refusing the empty type `""`; and an event with no
-  room for its lane told as a message is, `Words.Busy`.
+  it"* for the API below (2026-12-04): an event of a registered type
+  goes to its handler as it arrives, never behind `Messages`; a type
+  with no handler goes to `Messages`. *Proposed by onboarding-bot-100
+  (2026-12-04), not yet put to the owner, beyond what the requester
+  chose:* each person's events of one type run one at a time, in order,
+  on their own queue for that type, apart from their other types; they
+  are not counted among the person's messages a minute; botkit keeps
+  chat messages, contact events and the empty type `""` its own, a
+  handler for one refused; and, with no room for the queue, the person
+  is told `Words.Busy`, as for a message.
 
 ## Approved design
 
@@ -273,15 +274,15 @@ type Handler interface {
 - Bounded: at most `MostLoaded` sessions loaded at once, a quiet one
   unloaded, losing nothing; a person past the cap or writing too fast is
   told so, in words the provider can change. *Later (2026-12-04, event
-  handlers by type): the lanes of registered types are bounded apart,
-  at most `MostLoaded` lanes loaded at once, a quiet one unloaded; an
-  event past it is told `Busy` too.*
+  handlers by type): the queues of registered types are bounded apart,
+  at most `MostLoaded` of them loaded at once, a quiet one unloaded; for
+  an event past it, the person is told `Busy` too.*
 - Every failure told: a handler's error is logged with the account ID and
   told to the person in plain words; nothing they wrote is logged.
 - One session per account ID; its events are handled one at a time, in
   order; different people's run side by side. *Later (2026-12-04, event
   handlers by type): an event of a type with a registered handler runs
-  on the person's lane for that type instead, one at a time and in
+  on the person's queue for that type instead, one at a time and in
   order within it, beside their session.*
 - The API gives the provider no way across: a `Session` is made by botkit
   for one account, its `History` reads only the direct chat with that
@@ -423,12 +424,13 @@ err = kit.Handle(botkit.MessageCapabilityProgress, nil)           // removes: ba
 `""`, are refused: `New` and `Handle` return an error. An event goes to
 the handler the map holds as it arrives; one already queued for a
 handler stays with it. Events of one type for one person run one at a
-time, in order, on their lane for that type, beside that person's
+time, in order, on their queue for that type, beside that person's
 `Messages` and their other types; the `Session` given is theirs, with
-their `Data`. Lanes are bounded as sessions are, apart from them: at
-most `MostLoaded` loaded, one quiet for `QuietAfter` unloaded; an event
-with no room for its lane is told `Words.Busy` and passed over. A
-handler's error is logged and the person told, as `Messages`'s is.
+their `Data`. These queues are bounded as sessions are, apart from
+them: at most `MostLoaded` loaded, one quiet for `QuietAfter` unloaded;
+an event with no room for its queue is passed over, the person told
+`Words.Busy`. A handler's error is logged and the person told, as
+`Messages`'s is.
 Only an event in the person's direct chat with the bot reaches a
 handler; one in a group, naming no chat, or from the bot itself, is
 left, as a message is. A removal cuts the person's running handlers
@@ -565,7 +567,7 @@ welcome model judge it, returning what the welcome learned as
    events past the done position; the session cap, a quiet session
    unloaded, and a person writing too fast told.
    *Later (2026-12-04, event handlers by type): a registered type's
-   events reach their handler on the person's lane, not their session;
+   events reach their handler on the person's queue, not their session;
    criterion 14 tests them.*
 5. Termination: a test shows the person removing the bot, and `Remove`,
    each stop the session, drop its queue and counts, remove the contact
@@ -667,11 +669,14 @@ welcome model judge it, returning what the welcome learned as
     a handler registered during `Run` taking the next event; a handler's
     error logged and told; an event in a group, naming no chat, or the
     bot's own in its own chat left; the person's removal dropping their
-    queued events, also on a lane loaded again after being unloaded;
-    `Run` waiting for a running handler; a quiet lane unloaded, keeping
-    none of the person's data; an event queued before `Handle` replaces
-    its handler running on the one it arrived with; and an event with no
-    room for its lane told `Busy` and handled.
+    queued events, also on a queue loaded again after being unloaded,
+    and leaving those of a person whose account ID begins with theirs;
+    `Run` waiting for a running handler; a quiet queue unloaded, keeping
+    none of the person's data; the `Session` given the data botkit holds,
+    the chat not read, or else read from the chat, a failed read tried
+    again; an event queued before `Handle` replaces its handler running
+    on the one it arrived with; and an event with no room for its queue
+    handled, the person told `Busy`.
 
 ## Open
 

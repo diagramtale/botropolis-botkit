@@ -190,9 +190,16 @@ func TestABatchCutShortAsTheRunEndsIsNotHandled(test *testing.T) {
 	}
 }
 
+// loadedCount is how many sessions are loaded.
+func loadedCount(sessions *Sessions[string]) int {
+	sessions.lock.Lock()
+	defer sessions.lock.Unlock()
+	return len(sessions.sessions)
+}
+
 // TestForgetPrefixForgetsEverySessionItBegins loads two of alice's
 // sessions and bob's: ForgetPrefix of alice's cuts hers short and handles
-// their queues, leaving bob's loaded, as Loaded counts.
+// their queues, leaving bob's loaded.
 func TestForgetPrefixForgetsEverySessionItBegins(test *testing.T) {
 	var recorded *batches = newBatches(true)
 	var sessions *Sessions[string] = New(context.Background(), recorded.run, 10, time.Minute)
@@ -204,12 +211,12 @@ func TestForgetPrefixForgetsEverySessionItBegins(test *testing.T) {
 	<-recorded.started
 	<-recorded.started
 	sessions.Enqueue("alice\x00one", item("a3", &handled))
-	if sessions.Loaded() != 3 {
-		test.Fatalf("%d loaded", sessions.Loaded())
+	if loadedCount(sessions) != 3 {
+		test.Fatalf("%d loaded", loadedCount(sessions))
 	}
 	sessions.ForgetPrefix("alice\x00")
-	if sessions.Loaded() != 1 || sessions.sessions["bob\x00one"] == nil {
-		test.Errorf("%d loaded after forgetting alice's", sessions.Loaded())
+	if loadedCount(sessions) != 1 || sessions.sessions["bob\x00one"] == nil {
+		test.Errorf("%d loaded after forgetting alice's", loadedCount(sessions))
 	}
 	close(recorded.held)
 	sessions.Wait()

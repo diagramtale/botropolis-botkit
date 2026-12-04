@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -23,6 +24,7 @@ import (
 type handled struct {
 	lock    sync.Mutex
 	events  []Event
+	data    []string
 	running int
 	most    int
 	hold    chan struct{}
@@ -34,6 +36,7 @@ type handled struct {
 func (record *handled) handle(callContext context.Context, personal *Session, event Event) error {
 	record.lock.Lock()
 	record.events = append(record.events, event)
+	record.data = append(record.data, string(personal.Data()))
 	record.running++
 	record.most = max(record.most, record.running)
 	var hold chan struct{} = record.hold
@@ -71,6 +74,32 @@ func (record *handled) requests() []string {
 		requests = append(requests, each.Request)
 	}
 	return requests
+}
+
+// cutShort is how many events were cut short.
+func (record *handled) cutShort() int {
+	record.lock.Lock()
+	defer record.lock.Unlock()
+	return record.cut
+}
+
+// from is how many of person's events were recorded.
+func (record *handled) from(person string) int {
+	record.lock.Lock()
+	defer record.lock.Unlock()
+	var count int
+	var each Event
+	for _, each = range record.events {
+		if each.From == person {
+			count++
+		}
+	}
+	return count
+}
+
+// answerOf is person's app's answer to request, in their chat.
+func answerOf(person string, request string) botropolis.InboxEvent {
+	return botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: person, Conversation: person, Request: request}
 }
 
 // result is alice's app's answer to request, in her chat.
@@ -299,19 +328,32 @@ func TestRunWaitsForARunningHandler(test *testing.T) {
 }
 
 // TestAQuietLaneIsUnloadedAndKeepsNoData has alice's handler run once
-// with a short quiet period: her lane is unloaded by Run's own sweep, and
-// botkit holds none of her data for it; her lane then loads again for her
-// next answer, and her removal cuts that one short.
+// with a short quiet period and room for one person's events of a type:
+// bob's answer is handled only once Run's own sweep has unloaded hers,
+// and botkit holds none of her data for it; her events load again once
+// his are unloaded, and her removal cuts the one running short.
 func TestAQuietLaneIsUnloadedAndKeepsNoData(test *testing.T) {
 	var bot *account = newAccount()
 	bot.contacts[alice] = true
 	bot.allowlist[alice] = true
 	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`}
 	var answered *handled = &handled{}
-	var run running = start(test, bot, newProvider(), passing(alice), Config{Sessions: SessionConfig{QuietAfter: 5 * time.Millisecond}, Events: map[string]EventHandler{MessageCapabilityResult: answered.handle}})
+	var run running = start(test, bot, newProvider(), passing(alice), Config{Sessions: SessionConfig{MostLoaded: 1, QuietAfter: 5 * time.Millisecond}, Events: map[string]EventHandler{MessageCapabilityResult: answered.handle}})
 	bot.give(result("r-first"))
 	eventually(test, "the first done", func() bool { return bot.donePosition() == 1 })
-	eventually(test, "her lane unloaded", func() bool { return run.kit.lanes.Loaded() == 0 })
+	var untilHandled func(person string) = func(person string) {
+		var before int = answered.from(person)
+		var tries int
+		for tries = 0; answered.from(person) == before; tries++ {
+			if tries == 1000 {
+				test.Fatalf("never handled: %s", person)
+			}
+			var given int64 = bot.donePosition()
+			bot.give(answerOf(person, fmt.Sprintf("r-%d", tries)))
+			eventually(test, "taken", func() bool { return bot.donePosition() > given || answered.from(person) > before })
+		}
+	}
+	untilHandled(bob)
 	var kept bool
 	run.kit.lock.Lock()
 	_, kept = run.kit.data[alice]
@@ -322,15 +364,69 @@ func TestAQuietLaneIsUnloadedAndKeepsNoData(test *testing.T) {
 	answered.lock.Lock()
 	answered.hold = make(chan struct{})
 	answered.lock.Unlock()
-	bot.give(result("r-again"))
-	eventually(test, "running again", func() bool { return len(answered.requests()) == 2 })
+	untilHandled(alice)
 	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactRemoved, Contact: alice})
+	eventually(test, "hers cut short", func() bool { return answered.cutShort() == 1 })
+}
+
+// TestRemovingOnePersonLeavesAnotherWhoseAccountBeginsTheSame holds an answer
+// of alice's and one of an account whose account ID begins with hers: removing
+// alice cuts hers short and leaves theirs running.
+func TestRemovingOnePersonLeavesAnotherWhoseAccountBeginsTheSame(test *testing.T) {
+	var bot *account = newAccount()
+	bot.contacts[alice] = true
+	bot.allowlist[alice] = true
+	var longer string = alice + "a1"
+	var answered *handled = &handled{hold: make(chan struct{})}
+	start(test, bot, newProvider(), passing(alice), Config{Events: map[string]EventHandler{MessageCapabilityResult: answered.handle}})
+	bot.give(result("r-alice"))
+	bot.give(answerOf(longer, "r-longer"))
+	eventually(test, "both running", func() bool { return len(answered.requests()) == 2 })
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactRemoved, Contact: alice})
+	eventually(test, "hers cut short", func() bool { return answered.cutShort() == 1 })
+	close(answered.hold)
 	eventually(test, "all done", func() bool { return bot.donePosition() == 3 })
+	if answered.cutShort() != 1 {
+		test.Errorf("%d cut short", answered.cutShort())
+	}
+}
+
+// TestAHandlerIsGivenTheDataBotkitHolds holds alice's data in botkit and
+// other data in her chat: her handler's Session has what botkit holds,
+// her chat never read.
+func TestAHandlerIsGivenTheDataBotkitHolds(test *testing.T) {
+	var bot *account = newAccount()
+	bot.traces[alice] = []string{dataTracePrefix + `{"user":2}`}
+	var answered *handled = &handled{}
+	var run running = start(test, bot, newProvider(), passing(alice), Config{Events: map[string]EventHandler{MessageCapabilityResult: answered.handle}})
+	run.kit.lock.Lock()
+	run.kit.data[alice] = known{data: json.RawMessage(`{"user":1}`)}
+	run.kit.lock.Unlock()
+	bot.give(result("r1"))
+	eventually(test, "done", func() bool { return bot.donePosition() == 1 })
 	answered.lock.Lock()
-	var cut int = answered.cut
+	var data []string = answered.data
 	answered.lock.Unlock()
-	if cut != 1 {
-		test.Errorf("the lane loaded again was not cut short: %d", cut)
+	if !slices.Equal(data, []string{`{"user":1}`}) || bot.triesOf("read trace") != 0 {
+		test.Errorf("data %v after %d reads", data, bot.triesOf("read trace"))
+	}
+}
+
+// TestAFailedDataReadIsTriedAgain has the read of alice's data from her
+// chat fail twice: it is tried again, and her handler is given it.
+func TestAFailedDataReadIsTriedAgain(test *testing.T) {
+	var bot *account = newAccount()
+	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`}
+	bot.fail("read trace", 2)
+	var answered *handled = &handled{}
+	start(test, bot, newProvider(), passing(alice), Config{Events: map[string]EventHandler{MessageCapabilityResult: answered.handle}})
+	bot.give(result("r1"))
+	eventually(test, "done", func() bool { return bot.donePosition() == 1 })
+	answered.lock.Lock()
+	var data []string = answered.data
+	answered.lock.Unlock()
+	if !slices.Equal(data, []string{`{"user":9}`}) || bot.triesOf("read trace") != 3 {
+		test.Errorf("data %v after %d reads", data, bot.triesOf("read trace"))
 	}
 }
 
