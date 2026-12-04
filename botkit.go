@@ -142,7 +142,8 @@ type botAccount interface {
 	Ask(callContext context.Context, person string, text string, options []string) error
 	CallCapability(callContext context.Context, person string, capability string, arguments json.RawMessage) (string, error)
 	Latest(callContext context.Context, person string, count int) ([]botropolis.HistoryMessage, error)
-	LatestTraceFrom(callContext context.Context, person string, author string) (botropolis.HistoryMessage, bool, error)
+	FirstTraceFrom(callContext context.Context, person string, author string) (botropolis.HistoryMessage, bool, error)
+	TracesFrom(callContext context.Context, person string, author string, count int) ([]botropolis.HistoryMessage, error)
 	SendHiddenTrace(callContext context.Context, person string, text string) error
 	AllowlistAdd(callContext context.Context, account string) error
 	AllowlistRemove(callContext context.Context, account string) error

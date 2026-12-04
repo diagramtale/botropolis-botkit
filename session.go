@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
-// largestHistory is the most messages Session.History reads.
+// largestHistory is the most messages Session.History reads, and the
+// most notes Session.Notes reads.
 const largestHistory int = 500
 
 // Session acts for one person only: botkit makes it for one account,
@@ -19,6 +21,8 @@ type Session struct {
 	account string
 	data    json.RawMessage
 	bot     botAccount
+	// self is the bot's own account ID, whose traces are its notes.
+	self string
 }
 
 // Account is the person's account ID.
@@ -63,6 +67,43 @@ func (session *Session) History(callContext context.Context, last int) ([]Messag
 		messages = append(messages, Message{Hash: each.Hash, From: each.From, Type: each.Type, Text: each.Text, Options: each.OptionLabels(), Picked: each.Picked})
 	}
 	return messages, nil
+}
+
+// Note keeps text in the bot's direct chat with the person, hidden from
+// them: the bot's own memory, kept on the bot's and the person's devices,
+// end to end encrypted, never on a server, drawn in the apps only with
+// Show hidden traces on, and deleted with the chat.
+func (session *Session) Note(callContext context.Context, text string) error {
+	if text == "" {
+		return errors.New("botkit: Note needs text")
+	}
+	return session.bot.SendHiddenTrace(callContext, session.account, noteTracePrefix+text)
+}
+
+// Notes are the latest last notes the bot kept with Note in its direct
+// chat with the person, oldest first, at most 500, each of type
+// MessageNote; botkit's own record of the person's Data is never one.
+func (session *Session) Notes(callContext context.Context, last int) ([]Message, error) {
+	if last <= 0 {
+		return nil, errors.New("botkit: Notes needs a count above 0")
+	}
+	var read []historyMessage
+	var err error
+	// one more, as botkit's own record may be among them
+	if read, err = session.bot.TracesFrom(callContext, session.account, session.self, min(last, largestHistory)+1); err != nil {
+		return nil, err
+	}
+	var notes []Message = make([]Message, 0, len(read))
+	var each historyMessage
+	for _, each = range read {
+		if strings.HasPrefix(each.Text, noteTracePrefix) {
+			notes = append(notes, Message{Hash: each.Hash, From: each.From, Type: MessageNote, Text: strings.TrimPrefix(each.Text, noteTracePrefix)})
+		}
+	}
+	if len(notes) > min(last, largestHistory) {
+		notes = notes[len(notes)-min(last, largestHistory):]
+	}
+	return notes, nil
 }
 
 // CallCapability calls one of the person's app's capabilities, with

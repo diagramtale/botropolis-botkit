@@ -137,6 +137,8 @@ err = kit.RotateSealKey(newSealKey)</code></pre>
 <tr><td><code>Ask(ctx, text, options)</code></td><td>Sends them a question message with buttons; their answer comes as a <code>Message</code> of type <code>MessageAnswer</code>.</td></tr>
 <tr><td><code>History(ctx, last)</code></td><td>The latest texts, questions and answers of your chat with them, oldest first, at most 500.</td></tr>
 <tr><td><code>CallCapability(ctx, capability, arguments)</code></td><td>Calls a capability of their app; its progress and result come as Messages under the request ID it returns.</td></tr>
+<tr><td><code>Note(ctx, text)</code></td><td>Keeps a note in your chat with them, hidden from them: your bot's own memory, end to end encrypted, never on a server, deleted with the chat.</td></tr>
+<tr><td><code>Notes(ctx, last)</code></td><td>Your latest notes in that chat, oldest first, at most 500, each a <code>Message</code> of type <code>MessageNote</code>.</td></tr>
 </table>
 <p>A <code>Session</code> takes no other account: nothing a person writes, nor anything your model outputs, can make it send to someone else.</p>
 

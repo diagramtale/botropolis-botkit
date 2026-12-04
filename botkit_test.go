@@ -229,7 +229,8 @@ func TestPastTheCapANewPersonIsToldTheBotIsBusy(test *testing.T) {
 
 // TestAQuietSessionIsUnloadedAndLoadsAgainWithItsData lets alice's
 // session go quiet: Run unloads it, her data forgotten, and her next
-// message loads it again with her data read from her chat.
+// message loads it again with her data read from her chat, from the
+// bot's first trace there, the notes written after it never taken for it.
 func TestAQuietSessionIsUnloadedAndLoadsAgainWithItsData(test *testing.T) {
 	var bot *account = newAccount()
 	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`}
@@ -246,12 +247,12 @@ func TestAQuietSessionIsUnloadedAndLoadsAgainWithItsData(test *testing.T) {
 	}
 	eventually(test, "her session unloaded and her data forgotten, as Run does", forgotten)
 	bot.lock.Lock()
-	bot.traces[alice] = append(bot.traces[alice], dataTracePrefix+`{"user":10}`)
+	bot.traces[alice] = append(bot.traces[alice], noteTracePrefix+`{"user":10}`)
 	bot.lock.Unlock()
 	bot.give(message(alice, "a2"))
 	eventually(test, "the second done", func() bool { return bot.donePosition() == 2 })
 	var got []call = handler.callsOf("Messages")
-	if len(got) != 2 || got[0].data != `{"user":9}` || got[1].data != `{"user":10}` {
+	if len(got) != 2 || got[0].data != `{"user":9}` || got[1].data != `{"user":9}` {
 		test.Errorf("Messages: %+v", got)
 	}
 }
@@ -889,5 +890,55 @@ func TestAnEventTooLargeToReadIsLoggedAndPassedOver(test *testing.T) {
 	eventually(test, "the event logged as an Error and passed over", passedOver)
 	if len(handler.callsOf("Messages")) != 0 {
 		test.Fatalf("the handler heard %v", handler.callsOf("Messages"))
+	}
+}
+
+// TestNotesAreKeptHiddenAndReadBackWithoutTheData keeps notes in alice's
+// chat after botkit's record of her data: Notes gives the latest, oldest
+// first, never that record; Note sends a hidden trace to her alone, and
+// refuses no text; Notes refuses a count of none and reads at most 500.
+func TestNotesAreKeptHiddenAndReadBackWithoutTheData(test *testing.T) {
+	var bot *account = newAccount()
+	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`}
+	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
+	var err error
+	var text string
+	for _, text = range []string{"first", "second", "third"} {
+		if err = personal.Note(context.Background(), text); err != nil {
+			test.Fatal(err)
+		}
+	}
+	if err = personal.Note(context.Background(), ""); err == nil {
+		test.Error("an empty note was kept")
+	}
+	if len(bot.traces[bob]) != 0 || len(bot.traces[alice]) != 4 || bot.traces[alice][1] != noteTracePrefix+"first" {
+		test.Fatalf("traces %v", bot.traces)
+	}
+	var notes []Message
+	if notes, err = personal.Notes(context.Background(), 10); err != nil {
+		test.Fatal(err)
+	}
+	var texts []string
+	var each Message
+	for _, each = range notes {
+		texts = append(texts, each.Text)
+		if each.Type != MessageNote || each.From != botAccountIdentifier || each.Hash == "" {
+			test.Errorf("note %+v", each)
+		}
+	}
+	if !slices.Equal(texts, []string{"first", "second", "third"}) {
+		test.Errorf("notes %v", texts)
+	}
+	if notes, err = personal.Notes(context.Background(), 3); err != nil || len(notes) != 3 || notes[0].Text != "first" {
+		test.Errorf("the latest 3, the record among the 4 read: %+v, %v", notes, err)
+	}
+	if notes, err = personal.Notes(context.Background(), 2); err != nil || len(notes) != 2 || notes[0].Text != "second" || notes[1].Text != "third" {
+		test.Errorf("the latest 2: %+v, %v", notes, err)
+	}
+	if _, err = personal.Notes(context.Background(), 0); err == nil {
+		test.Error("a count of none read")
+	}
+	if _, err = personal.Notes(context.Background(), 100000); err != nil || bot.tracesRead[len(bot.tracesRead)-1] != largestHistory+1 {
+		test.Errorf("read %v, %v", bot.tracesRead, err)
 	}
 }

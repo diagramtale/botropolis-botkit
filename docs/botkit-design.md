@@ -138,6 +138,16 @@ All by the requester, 2026-12-03, unless dated otherwise.
   a removal is read again from the inbox), the requester picked *"Yes,
   one instance per bot, state in memory"* (2026-12-04), the rule
   excepted for botkit.
+- **A bot's notes: `Session.Note` and `Session.Notes`.** A bot that
+  keeps its memory of a person in their chat, as the onboarding bot
+  keeps its welcome and compaction records, writes and reads it as
+  hidden notes there, never returned with botkit's own record of
+  `Data()`. Not the bot provider data cache, which carries the one
+  `Data` a pass gives until the chat exists; nor Bot memory
+  (`memory_write`), 16 KB a bot behind the person's Allow. Proposed in
+  onboarding-bot's `docs/on-botkit-design.md`; after asking what it is
+  beside the data cache and where a note is stored, the requester
+  answered (2026-12-04) *"Approve it now"*.
 
 ## Approved design
 
@@ -237,7 +247,8 @@ type Handler interface {
 
 - A `Session` acts for one person only: `Account()`, `Data()`, `Send`,
   `Ask` (a question message), `History` (their chat with the bot),
-  `CallCapability` (on their app).
+  `CallCapability` (on their app), `Note` and `Notes` (the bot's hidden
+  notes in that chat).
 - Bounded: at most `MostLoaded` sessions loaded at once, a quiet one
   unloaded, losing nothing; a person past the cap or writing too fast is
   told so, in words the provider can change.
@@ -253,8 +264,10 @@ type Handler interface {
 - Direct chats only: botkit ignores group messages, where accounts'
   messages are mixed (groups: a later version).
 - Nothing on disk of botkit's own: `Data()` is kept in the person's chat
-  as a hidden trace, so it survives a restart and goes when the chat
-  goes. Until the chat exists, the app carries it, sealed: the bot
+  as a hidden trace, the bot's first there, written before `Admitted`
+  and so before any note, so it survives a restart and goes when the
+  chat goes. Each note is a hidden trace too, marked as a note, so
+  neither is read as the other. Until the chat exists, the app carries it, sealed: the bot
   provider data cache (§Decided). A write or read of that trace that
   fails is tried again, after a growing wait, before the `Handler` is
   called; never is the `Handler` called with the data missing.

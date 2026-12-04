@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -42,9 +43,11 @@ type account struct {
 	allowlist map[string]bool
 	contacts  map[string]bool
 	traces    map[string][]string
-	sends     []sent
-	historyOf []string
-	calls     []string
+	// tracesRead are the counts TracesFrom was asked for.
+	tracesRead []int
+	sends      []sent
+	historyOf  []string
+	calls      []string
 	// failures are how many times each named command still fails.
 	failures map[string]int
 	// tries counts each named command's calls, failed or not.
@@ -123,8 +126,8 @@ func (bot *account) Latest(_ context.Context, person string, count int) ([]botro
 	return messages, nil
 }
 
-// LatestTraceFrom is the chat's newest trace, unless it fails.
-func (bot *account) LatestTraceFrom(_ context.Context, person string, author string) (botropolis.HistoryMessage, bool, error) {
+// FirstTraceFrom is the chat's oldest trace, unless it fails.
+func (bot *account) FirstTraceFrom(_ context.Context, person string, author string) (botropolis.HistoryMessage, bool, error) {
 	bot.lock.Lock()
 	defer bot.lock.Unlock()
 	if bot.failing("read trace") {
@@ -134,7 +137,26 @@ func (bot *account) LatestTraceFrom(_ context.Context, person string, author str
 	if author != botAccountIdentifier || len(kept) == 0 {
 		return botropolis.HistoryMessage{}, false, nil
 	}
-	return botropolis.HistoryMessage{From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[len(kept)-1]}, true, nil
+	return botropolis.HistoryMessage{From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[0]}, true, nil
+}
+
+// TracesFrom are the chat's latest count traces, oldest first, each
+// hashed by its place.
+func (bot *account) TracesFrom(_ context.Context, person string, author string, count int) ([]botropolis.HistoryMessage, error) {
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	bot.tracesRead = append(bot.tracesRead, count)
+	if author != botAccountIdentifier {
+		return nil, nil
+	}
+	var kept []string = bot.traces[person]
+	var from int = max(len(kept)-count, 0)
+	var traces []botropolis.HistoryMessage
+	var index int
+	for index = from; index < len(kept); index++ {
+		traces = append(traces, botropolis.HistoryMessage{Hash: fmt.Sprintf("t%d", index), From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[index]})
+	}
+	return traces, nil
 }
 
 // SendHiddenTrace keeps the trace in the person's chat, unless it fails.
