@@ -241,14 +241,19 @@ func TestOnlyTheLatestEarlyResultsAreKeptAndARemovalDropsThem(test *testing.T) {
 
 // TestTheGreetingsSessionCallsAndCancels has the provider's greeting
 // call alice's app and cancel that call from its own Session: both work,
-// and the cancel reaches the CLI.
+// and the cancel reaches the CLI, within 5 seconds.
 func TestTheGreetingsSessionCallsAndCancels(test *testing.T) {
 	var bot *account = newAccount()
 	var greeter *callingGreeter = &callingGreeter{provider: newProvider(), outcome: make(chan error, 1)}
 	var run running = start(test, bot, greeter, passing(alice), Config{})
 	answer(test, run.kit)
 	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
-	var err error = <-greeter.outcome
+	var err error
+	select {
+	case err = <-greeter.outcome:
+	case <-time.After(5 * time.Second):
+		test.Fatal("the greeting did not call and cancel within 5 seconds")
+	}
 	if err != nil || len(bot.cancelled) != 1 {
 		test.Errorf("from the greeting's session: %v, cancelled %v", err, bot.cancelled)
 	}
@@ -261,10 +266,18 @@ type callingGreeter struct {
 	outcome chan error
 }
 
-// Admitted calls the person's app and cancels that call.
+// Admitted calls the person's app and cancels that call; a panic of
+// either, as from a Session made without its calls, is told as an error.
 func (greeter *callingGreeter) Admitted(callContext context.Context, personal *Session) error {
 	var request string
 	var err error
+	var told func() = func() {
+		var panicked any = recover()
+		if panicked != nil {
+			greeter.outcome <- fmt.Errorf("the session panicked: %v", panicked)
+		}
+	}
+	defer told()
 	if request, err = personal.CallCapability(callContext, "inspect_open", nil); err == nil {
 		err = personal.Cancel(callContext, request)
 	}
