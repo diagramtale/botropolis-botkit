@@ -148,6 +148,28 @@ All by the requester, 2026-12-03, unless dated otherwise.
   onboarding-bot's `docs/on-botkit-design.md`; after asking what it is
   beside the data cache and where a note is stored, the requester
   answered (2026-12-04) *"Approve it now"*.
+- **Event handlers by type: `Config.Events` and `Kit.Handle`.** A
+  capability's answers queued behind the `Messages` call that waits for
+  them never reach it (the onboarding bot's tour). Asked how the tour
+  should wait, the requester answered (2026-12-04) *"Why do those
+  communication messages have to go through the message channel? They
+  should be a different event handler. For different message types a bot
+  provider can register different event handlers"*, then, shown the API,
+  *"Build this event system unless you see any problems or concerns"*.
+  As `Handler` is an interface, asked where handlers are registered,
+  they answered *"Config for the constructor at bootstrapping with `new`
+  method to register at runtime dynamically both are saved into the same
+  event handling map"*, and picked *"Build it"* for the API below
+  (2026-12-04): an event of a registered type goes to its handler as it
+  arrives, never behind `Messages`; a type with no handler goes to
+  `Messages`. Asked how to go on with four rules beyond that, the
+  requester picked *"Approve all four"* (2026-12-04): each person's
+  events of one type run one at a time, in order, on their own queue for
+  that type, apart from their other types; they are not counted among
+  the person's messages a minute; botkit keeps chat messages, contact
+  events and the empty type `""` its own, a handler for one refused;
+  and, with no room for the queue, the person is told `Words.Busy`, as
+  for a message.
 
 ## Approved design
 
@@ -251,11 +273,17 @@ type Handler interface {
   notes in that chat).
 - Bounded: at most `MostLoaded` sessions loaded at once, a quiet one
   unloaded, losing nothing; a person past the cap or writing too fast is
-  told so, in words the provider can change.
+  told so, in words the provider can change. *Later (2026-12-04, event
+  handlers by type): the queues of registered types are bounded apart,
+  at most `MostLoaded` of them loaded at once, a quiet one unloaded; for
+  an event past it, the person is told `Busy` too.*
 - Every failure told: a handler's error is logged with the account ID and
   told to the person in plain words; nothing they wrote is logged.
 - One session per account ID; its events are handled one at a time, in
-  order; different people's run side by side.
+  order; different people's run side by side. *Later (2026-12-04, event
+  handlers by type): an event of a type with a registered handler runs
+  on the person's queue for that type instead, one at a time and in
+  order within it, beside their session.*
 - The API gives the provider no way across: a `Session` is made by botkit
   for one account, its `History` reads only the direct chat with that
   account, its `Send`, `Ask` and `CallCapability` go only to that
@@ -373,6 +401,42 @@ them let in again during the removal, when they are left in and
 as when the provider's process stops, and the provider calls it again,
 as `Removed` is safe to repeat: a contact already gone counts as
 removed. The API has no other call taking an account ID.
+
+### Event handlers by type
+
+```go
+type EventHandler func(ctx context.Context, session *botkit.Session, event botkit.Event) error
+
+kit, err := botkit.New(botkit.Config{
+    // ...
+    Events: map[string]botkit.EventHandler{
+        botkit.MessageCapabilityResult: tour.Deliver,
+    },
+}, myHandler)
+
+// at any time, before or during Run, from any goroutine:
+err = kit.Handle(botkit.MessageCapabilityProgress, tour.Progress) // registers or replaces
+err = kit.Handle(botkit.MessageCapabilityProgress, nil)           // removes: back to Messages
+```
+
+`Config.Events` and `Kit.Handle` fill one map. The types botkit owns,
+`message`, `contact_accepted`, `contact_removed` and `oversized`, and
+`""`, are refused: `New` and `Handle` return an error. An event goes to
+the handler the map holds as it arrives; one already queued for a
+handler stays with it. Events of one type for one person run one at a
+time, in order, on their queue for that type, beside that person's
+`Messages` and their other types, not counted among the person's
+messages a minute; the `Session` given is theirs, with their `Data`.
+These queues are bounded as sessions are, apart from them: at most
+`MostLoaded` loaded, one quiet for `QuietAfter` unloaded; an event with
+no room for its queue is passed over, the person told `Words.Busy`. The
+requester approved these four rules, the queues, not counting, the owned
+types and `Busy` (2026-12-04, *"Approve all four"*). A handler's error
+is logged and the person told, as `Messages`'s is. Only an event in the
+person's direct chat with the bot reaches a handler; one in a group,
+naming no chat, or from the bot itself, is left, as a message is. A
+removal cuts the person's running handlers short and drops their queued
+events.
 
 ### Rotating the secrets
 
@@ -504,6 +568,9 @@ welcome model judge it, returning what the welcome learned as
    other account; group messages are ignored; a restart replays only
    events past the done position; the session cap, a quiet session
    unloaded, and a person writing too fast told.
+   *Later (2026-12-04, event handlers by type): a registered type's
+   events reach their handler on the person's queue, not their session;
+   criterion 14 tests them.*
 5. Termination: a test shows the person removing the bot, and `Remove`,
    each stop the session, drop its queue and counts, remove the contact
    and the allowlist entry (retried on failure), and call `Removed` with
@@ -593,6 +660,27 @@ welcome model judge it, returning what the welcome learned as
     refusal returned; a wrong current password and a failed change each
     keeping the old password; and an empty new password refused. The
     guide's *Your secrets* gives the steps.
+14. Event handlers by type (§Event handlers by type), approved by the
+    requester (2026-12-04, *"Build it"*), its rules on queues, counting,
+    owned types and `Busy` too (2026-12-04, *"Approve all four"*).
+    `Config.Events` and `Kit.Handle` register into one map; a type
+    botkit owns refused by both; `Handle` replaces a handler and with
+    nil removes it, its events then going to `Messages`. Tests show a
+    registered capability's answer reaching its handler while that
+    person's `Messages` call is still running and waiting for it; not
+    counted among the person's messages a minute; one type's events for
+    one person run in order, one at a time; a handler registered during
+    `Run` taking the next event; a handler's error logged and told; an
+    event in a group, naming no chat, or the bot's own in its own chat
+    left; the person's removal dropping their queued events, also on a
+    queue loaded again after being unloaded, and leaving those of a
+    person whose account ID begins with theirs; `Run` waiting for a
+    running handler; a quiet queue unloaded, keeping none of the
+    person's data; the `Session` given the data botkit holds, the chat
+    not read, or else read from the chat, a failed read tried again; an
+    event queued before `Handle` replaces its handler running on the one
+    it arrived with; and an event with no room for its queue handled,
+    the person told `Busy`.
 
 ## Open
 
