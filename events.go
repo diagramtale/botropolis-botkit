@@ -334,7 +334,6 @@ func (kit *Kit) settle(callContext context.Context, account string) error {
 	var removed bool
 	for {
 		if kit.removeOnce(callContext, account, &removed) {
-			kit.log.Info("a person removed", "account", account)
 			return nil
 		}
 		var timer *time.Timer = time.NewTimer(wait)
@@ -386,5 +385,6 @@ func (kit *Kit) removeOnce(callContext context.Context, account string, removed 
 		kit.log.Error("the handler's Removed failed; calling it again", "account", account, "error", err.Error())
 		return false
 	}
+	kit.log.Info("a person removed", "account", account)
 	return true
 }

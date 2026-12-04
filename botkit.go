@@ -421,11 +421,17 @@ func (kit *Kit) Run(callContext context.Context) error {
 	return nil
 }
 
+// unloadPeriod is how often quiet sessions are looked for: half of
+// quietAfter, so one is unloaded at most half as late again, but never
+// more often than every millisecond nor less often than unloadEvery.
+func unloadPeriod(quietAfter time.Duration) time.Duration {
+	return max(time.Millisecond, min(unloadEvery, quietAfter/2))
+}
+
 // unloadQuiet unloads quiet sessions, and drops the data of people let
-// in who never added the bot, every unloadEvery or half of
-// Sessions.QuietAfter, whichever is sooner, until callContext ends.
+// in who never added the bot, every unloadPeriod, until callContext ends.
 func (kit *Kit) unloadQuiet(callContext context.Context) {
-	var ticker *time.Ticker = time.NewTicker(min(unloadEvery, kit.config.Sessions.QuietAfter/2))
+	var ticker *time.Ticker = time.NewTicker(unloadPeriod(kit.config.Sessions.QuietAfter))
 	defer ticker.Stop()
 	for {
 		select {

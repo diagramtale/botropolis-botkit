@@ -26,8 +26,7 @@ app, botkit, the provider's code, Botropolis):
    until it returns nil.
 
 Not yet drawn: the parts below, one frame each, and the bot provider
-data cache (`providerdata`) in frame 2. The drawing tools were not
-available when they were built.
+data cache (`providerdata`) in frame 2.
 
 ## Parts and how they talk
 

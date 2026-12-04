@@ -76,6 +76,7 @@ func TestEveryExportedItemHasADocstring(test *testing.T) {
 		var file *ast.File = parsed(test, path)
 		var declaration ast.Decl
 		for _, declaration = range file.Decls {
+			// type inferred: a type switch's variable takes each case's type
 			switch typed := declaration.(type) {
 			case *ast.FuncDecl:
 				if typed.Name.IsExported() && typed.Doc == nil {
@@ -84,6 +85,7 @@ func TestEveryExportedItemHasADocstring(test *testing.T) {
 			case *ast.GenDecl:
 				var spec ast.Spec
 				for _, spec = range typed.Specs {
+					// type inferred: a type switch's variable takes each case's type
 					switch named := spec.(type) {
 					case *ast.TypeSpec:
 						if named.Name.IsExported() && named.Doc == nil && typed.Doc == nil {
@@ -172,6 +174,7 @@ func TestNoNameIsALetterOrAnAbbreviation(test *testing.T) {
 			}
 		}
 		var inspect func(node ast.Node) bool = func(node ast.Node) bool {
+			// type inferred: a type switch's variable takes each case's type
 			switch typed := node.(type) {
 			case *ast.ValueSpec:
 				var name *ast.Ident
@@ -297,6 +300,7 @@ func TestEveryLongClosureIsNamed(test *testing.T) {
 // namedBy says whether parent names literal: a `var` or an assignment
 // binding it, a composite literal's key, or a subtest's string name.
 func namedBy(parent ast.Node, literal *ast.FuncLit) bool {
+	// type inferred: a type switch's variable takes each case's type
 	switch named := parent.(type) {
 	case *ast.ValueSpec:
 		return true

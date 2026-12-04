@@ -39,10 +39,10 @@ All by the requester, 2026-12-03, unless dated otherwise.
   over an HTTP runtime calling the provider's webhook.
 - **It lives in a repository of its own,
   `github.com/diagramtale/botropolis-botkit`.** Picked *"A new
-  repository of its own"*, then the name *"botkit"*; the requester
-  created the repository as
-  `https://github.com/diagramtale/botropolis-botkit.git` on 2026-12-03,
-  so that is its module path, and the SDK is still called botkit. The
+  repository of its own"*, then the name *"botkit"*; the
+  requester created the repository as
+  `https://github.com/diagramtale/botropolis-botkit.git` on 2026-12-03, so
+  that is its module path, and the SDK is still called botkit. The
   onboarding bot becomes its first user.
 - **What botkit is: four generic parts, nothing provider-specific.**
   *"botkit doesn't provide anything for signup. Signup is just an example
@@ -329,9 +329,8 @@ err = kit.Remove(ctx, account)
 ```
 
 The `Password` and `Gate` fields, mounting `GateHandler` with
-`http.StripPrefix`, and `Remove`'s contract below were added as botkit
-was built, and approved by the requester (2026-12-04, *"Approve these
-API changes"*).
+`http.StripPrefix`, and `Remove`'s contract below: approved by the
+requester (2026-12-04, *"Approve these API changes"*).
 
 `Profile`, `CLI`, `Password`, `Gate` and `SealKey` are required; the
 rest take their defaults when left out. `Remove` returns nil once the
@@ -406,9 +405,10 @@ welcome model judge it, returning what the welcome learned as
 6. freechat: the app opens a challenge's pages in the gate flow, signs
    what they gathered with the proof as one answer, adds the bot and
    opens its chat on the pass, and goes back to the pages on a refusal;
-   with no pages, it answers straight away; covered by tests in the app
-   and the CLI (`gate challenge`, `gate check`, `gate answer` carrying
-   the gathered information), its screen approved before it is built.
+   with no pages, it answers straight away; covered by tests in
+   the app and the CLI (`gate challenge`, `gate check`, `gate answer`
+   carrying the gathered information), its screen approved before it is
+   built.
 7. onboarding-bot imports botkit and no longer has `internal/bot`,
    `internal/harness`, `internal/limits` or the generic half of
    `internal/gate`; `make check` passes, `structure_test.go` included.

@@ -8,10 +8,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -791,4 +793,59 @@ func TestAFailingWriteWaitsLongerEachTime(test *testing.T) {
 	if waited < 140*time.Millisecond {
 		test.Errorf("Admitted after %s: the waits did not grow", waited)
 	}
+}
+
+// TestQuietSessionsAreLookedForEveryHalfOfQuietAfter checks the unload
+// period: half of QuietAfter, never past unloadEvery, never under a
+// millisecond, so a QuietAfter of a nanosecond still ticks.
+func TestQuietSessionsAreLookedForEveryHalfOfQuietAfter(test *testing.T) {
+	var cases map[time.Duration]time.Duration = map[time.Duration]time.Duration{
+		10 * time.Minute:      unloadEvery,
+		90 * time.Second:      45 * time.Second,
+		40 * time.Millisecond: 20 * time.Millisecond,
+		time.Nanosecond:       time.Millisecond,
+		2 * time.Millisecond:  time.Millisecond,
+		119 * time.Second:     59500 * time.Millisecond,
+	}
+	var quietAfter time.Duration
+	var want time.Duration
+	for quietAfter, want = range cases {
+		var got time.Duration = unloadPeriod(quietAfter)
+		if got != want {
+			test.Errorf("QuietAfter %s: every %s, not %s", quietAfter, got, want)
+		}
+	}
+}
+
+// lockedLog is a log written from many goroutines, read by a test.
+type lockedLog struct {
+	lock    sync.Mutex
+	written bytes.Buffer
+}
+
+// Write adds to the log.
+func (log *lockedLog) Write(written []byte) (int, error) {
+	log.lock.Lock()
+	defer log.lock.Unlock()
+	return log.written.Write(written)
+}
+
+// String is what was logged.
+func (log *lockedLog) String() string {
+	log.lock.Lock()
+	defer log.lock.Unlock()
+	return log.written.String()
+}
+
+// TestListenEndingIsLoggedAsAnError has listen end as the run starts: the
+// provider's Config.Log gets an Error naming it, as botkit-design.md says.
+func TestListenEndingIsLoggedAsAnError(test *testing.T) {
+	var bot *account = newAccount()
+	bot.listenEnds = true
+	var logged *lockedLog = &lockedLog{}
+	start(test, bot, newProvider(), passing(alice), Config{Log: slog.New(slog.NewTextHandler(logged, nil))})
+	var told func() bool = func() bool {
+		return strings.Contains(logged.String(), `level=ERROR`) && strings.Contains(logged.String(), "botropolis listen ended")
+	}
+	eventually(test, "listen's end logged as an Error", told)
 }

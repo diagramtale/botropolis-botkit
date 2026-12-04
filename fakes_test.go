@@ -54,6 +54,8 @@ type account struct {
 	// record are every event given, so a later FollowEvents gives again
 	// those past the done position.
 	record []botropolis.InboxEvent
+	// listenEnds has KeepOnline report listen ending.
+	listenEnds bool
 }
 
 // newAccount is an account with nothing in it.
@@ -203,8 +205,16 @@ func (bot *account) MarkBot(context.Context) error {
 	return nil
 }
 
-// KeepOnline waits for the run's end.
-func (bot *account) KeepOnline(runningContext context.Context, _ func(error)) {
+// KeepOnline reports listen ending once, when listenEnds is set, as the
+// command line does before starting it again; then waits for the run's
+// end.
+func (bot *account) KeepOnline(runningContext context.Context, report func(error)) {
+	bot.lock.Lock()
+	var ends bool = bot.listenEnds
+	bot.lock.Unlock()
+	if ends {
+		report(errors.New("botropolis listen ended: exit status 1"))
+	}
 	<-runningContext.Done()
 }
 
@@ -427,7 +437,9 @@ func (run running) end() {
 func start(test *testing.T, bot *account, handler Handler, gateCommands gateCommands, config Config) running {
 	test.Helper()
 	config.Pages = "https://provider.test/start"
-	config.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	if config.Log == nil {
+		config.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	var kit *Kit = newKit(config, handler, bot, gateCommands)
 	kit.retry = time.Millisecond
 	kit.cacheWait = 300 * time.Millisecond
