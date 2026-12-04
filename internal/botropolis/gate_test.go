@@ -7,6 +7,7 @@ package botropolis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,7 +71,7 @@ func TestAnswersGoThroughOneCheckOneLineEach(test *testing.T) {
 		test.Fatal(err)
 	}
 	test.Setenv("STAND_IN_CHECKED", passes)
-	gate.Stop()
+	endTheCheck(gate)
 	if checked, err = gate.Check(context.Background(), []byte(`{"answer": 2}`)); err != nil {
 		test.Fatal(err)
 	}
@@ -84,6 +85,32 @@ func TestAnswersGoThroughOneCheckOneLineEach(test *testing.T) {
 		test.Errorf("the lines written: %q", recorded(test, "input"))
 	}
 	if strings.Count(recorded(test, "arguments"), "gate check --serve") != 2 {
+		test.Errorf("the checks started: %q", recorded(test, "arguments"))
+	}
+}
+
+// endTheCheck stops the running check, as one failing is, so the next
+// answer starts it afresh.
+func endTheCheck(gate GateCommandLine) {
+	gate.checking.turn <- struct{}{}
+	defer func() { <-gate.checking.turn }()
+	gate.checking.stop()
+}
+
+// TestAStoppedCheckStartsNoneAgain stops the gate, as a seal key's
+// retirement does, then has an answer that raced it arrive: it fails with
+// ErrCheckStopped, and no `gate check --serve` starts again.
+func TestAStoppedCheckStartsNoneAgain(test *testing.T) {
+	var gate GateCommandLine = NewGateCommandLine(standIn(test), "https://example.test/gate", sealKey)
+	var err error
+	if _, err = gate.Check(context.Background(), []byte(`{"answer": 1}`)); err != nil {
+		test.Fatal(err)
+	}
+	gate.Stop()
+	if _, err = gate.Check(context.Background(), []byte(`{"answer": 2}`)); !errors.Is(err, ErrCheckStopped) {
+		test.Errorf("an answer after Stop: %v", err)
+	}
+	if strings.Count(recorded(test, "arguments"), "gate check --serve") != 1 {
 		test.Errorf("the checks started: %q", recorded(test, "arguments"))
 	}
 }

@@ -92,13 +92,13 @@ type Limits interface {
 type Gate struct {
 	Challenger Challenger
 	Checker    Checker
-	// Pages is the provider's first page's URL; "" for none, when no
+	// LandingPage is the provider's landing page's URL; "" for none, when no
 	// Validator is asked.
-	Pages    string
-	Validate Validator
-	Admitter Admitter
-	Limits   Limits
-	Log      *slog.Logger
+	LandingPage string
+	Validate    Validator
+	Admitter    Admitter
+	Limits      Limits
+	Log         *slog.Logger
 }
 
 // Handler serves POST /challenge and POST /answer.
@@ -124,7 +124,7 @@ func (gate Gate) challenge(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	var challenge json.RawMessage
-	if challenge, err = gate.Challenger.Challenge(request.Context(), asked.Account, gate.Pages); err != nil {
+	if challenge, err = gate.Challenger.Challenge(request.Context(), asked.Account, gate.LandingPage); err != nil {
 		gate.Log.Error("a challenge failed", "account", asked.Account, "error", err.Error())
 		http.Error(writer, "no challenge now", http.StatusInternalServerError)
 		return
@@ -160,7 +160,7 @@ func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
 	// `gate check` passes an answer to a challenge naming pages without
 	// what they gathered as a JSON object: never what the app sends, so
 	// refused here, before a place is taken.
-	if gate.Pages != "" && !isObject(checked.Gathered) {
+	if gate.LandingPage != "" && !isObject(checked.Gathered) {
 		gate.Log.Info("an answer without what the pages gathered refused", "account", checked.Account)
 		writeJSON(writer, refused)
 		return
@@ -172,7 +172,7 @@ func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	var data json.RawMessage
-	if gate.Pages != "" {
+	if gate.LandingPage != "" {
 		var let bool
 		if let, data, err = gate.Validate(bounded, checked.Account, checked.Gathered); err != nil {
 			gate.Limits.GiveBackPass(place)

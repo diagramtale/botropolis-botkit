@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>botkit: the bot developer guide</title>
+<style>
+:root { color-scheme: light dark; --text: #1d1d1f; --quiet: #6e6e73; --back: #ffffff; --panel: #f5f5f7; --rule: #d2d2d7; --accent: #0a66d8; --code: #f2f2f5; --note: #fff8e6; --note-rule: #e8c66a; }
+@media (prefers-color-scheme: dark) { :root { --text: #f5f5f7; --quiet: #a1a1a6; --back: #161618; --panel: #1f1f22; --rule: #3a3a3e; --accent: #4c9bff; --code: #232327; --note: #2b2616; --note-rule: #8a7330; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--back); color: var(--text); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 40px 24px 80px; }
+h1 { font-size: 32px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 24px; margin: 48px 0 12px; padding-top: 16px; border-top: 1px solid var(--rule); }
+h3 { font-size: 18px; margin: 28px 0 8px; }
+p.lead { color: var(--quiet); font-size: 18px; margin: 0 0 24px; }
+a { color: var(--accent); }
+code { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code); padding: 1px 5px; border-radius: 4px; }
+pre { background: var(--code); border: 1px solid var(--rule); border-radius: 8px; padding: 14px 16px; overflow-x: auto; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--rule); }
+th { color: var(--quiet); font-weight: 600; font-size: 14px; }
+nav.contents { background: var(--panel); border-radius: 10px; padding: 12px 20px; }
+nav.contents ol { margin: 6px 0; padding-left: 20px; }
+ol.flow > li { margin: 10px 0; }
+.who { display: inline-block; min-width: 72px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--quiet); }
+.note { background: var(--note); border-left: 4px solid var(--note-rule); padding: 10px 14px; border-radius: 6px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Building a Botropolis bot with botkit</h1>
+<p class="lead">botkit is the Go SDK for third-party Botropolis bots. It runs the workflow every bot provider needs: gating strangers, letting them in, keeping each person's conversation apart, and cleaning up when they leave. You write only your own logic, a <code>botkit.Handler</code>. This guide explains the flow, the API, and two worked examples.</p>
+
+<nav class="contents" aria-label="Contents">
+<ol>
+<li><a href="#flow">How a person reaches your bot</a></li>
+<li><a href="#api">botkit's API</a>, <a href="#secrets">your secrets</a> and <a href="#rotating">changing them</a></li>
+<li><a href="#pages">Your pages and the app</a></li>
+<li><a href="#questions">Example 1: questions as pages</a></li>
+<li><a href="#google">Example 2: Google sign-in as pages</a></li>
+<li><a href="#limits">Limits, and what the examples cannot do</a></li>
+</ol>
+</nav>
+
+<h2 id="flow">1. How a person reaches your bot</h2>
+<p>A person meets your bot through your <b>gate link</b>, on your site, in an ad or in a message:</p>
+<pre><code>https://botropolis.app/g#a=&lt;your gate address&gt;&amp;n=&lt;your name&gt;</code></pre>
+<p>The pairs after <code>#</code> are form-encoded. Optional ones: a title <code>t</code>, subtitle <code>s</code>, colour <code>c</code>, image <code>i</code> and asker <code>b</code>. The link opens the Botropolis app's welcome screen. From there:</p>
+<ol class="flow">
+<li><span class="who">App</span> asks your gate for a challenge: <code>POST &lt;gate&gt;/challenge</code> with the person's account ID. botkit runs <code>botropolis gate challenge</code> and answers a <b>sealed challenge</b>. With <code>Config.LandingPage</code> set, the challenge names your landing page; without it, it names none.</li>
+<li><span class="who">App</span> opens your pages inside the welcome screen, under your host name. Meanwhile it solves the challenge's proof of work (a few seconds of computing a script cannot fake cheaply), with App Attest on the iPhone.</li>
+<li><span class="who">Pages</span> do whatever you need: questions, a survey, a sign-up, a sign-in. They talk to your own server as they like. When they are done, they hand the app what they gathered: a JSON object of at most 8 KiB.</li>
+<li><span class="who">App</span> signs the account, the proof of work and what was gathered as <b>one answer</b>, with the person's account key, and sends it: <code>POST &lt;gate&gt;/answer</code>.</li>
+<li><span class="who">botkit</span> checks the answer with <code>botropolis gate check</code>: the account's signature, the proof of work, App Attest, that the challenge is yours, fresh, and used once. An answer whose gathered information is missing or not a JSON object is refused. Only then does it call your <code>Validate(account, gathered)</code>.</li>
+<li><span class="who">You</span> judge it in <code>Validate</code>: let the person in or not, and return the <code>Data</code> to keep beside them, such as their name or your own user ID for them.</li>
+<li><span class="who">botkit</span> lets them in: it puts the account on the bot's allowlist and answers the app with the pass, carrying your <code>Data</code> sealed. If you refuse, the app goes back to your pages, from the start, with a fresh challenge, the reason never said.</li>
+<li><span class="who">App</span> adds your bot as a contact and opens its chat. It hands the bot your sealed <code>Data</code> as a hidden message, then deletes its copy (it keeps it at most an hour, and the person can see and delete it in Settings › Provider data).</li>
+<li><span class="who">botkit</span> calls your <code>Admitted(session)</code>, with <code>session.Data()</code> holding what <code>Validate</code> returned: greet the person. A restart between the pass and this moment loses nothing, as the data came back from the app.</li>
+<li><span class="who">botkit</span> hands each person's messages to your <code>Messages(session, messages)</code>, in order, in a <code>Session</code> of their own that can reach only that person.</li>
+<li><span class="who">botkit</span> calls your <code>Removed(account)</code> when the person removes the bot, or you call <code>kit.Remove</code>: delete what you keep for them. It is retried until it succeeds, so it must be safe to repeat.</li>
+</ol>
+<div class="note">With no pages (<code>Config.LandingPage</code> empty), there is nothing gathered and <code>Validate</code> is never called: the person taps the link, the app does the proof of work, and the chat opens.</div>
+<p>The flow drawn one frame per stage is in botkit's drawing: <a href="https://diagramtale.com/#d=3cf53eb2-a331-493d-93d5-3681ac5d7bd8">diagramtale.com</a>.</p>
+
+<h2 id="api">2. botkit's API</h2>
+<h3>Set it up and run it</h3>
+<pre><code>kit, err := botkit.New(botkit.Config{
+    Profile:     "acme-bot",                   // the bot's Botropolis profile, made on the first Run
+    CLI:         "botropolis",                 // the botropolis program, by name or path
+    Password:    os.Getenv("ACME_PASSWORD"),   // opens the profile's keys
+    Gate:        "https://acme.example/gate",  // your gate address, as your gate link names it
+    SealKey:     os.Getenv("ACME_SEAL_KEY"),   // 64 hex digits, secret: see Your secrets
+    LandingPage: "https://acme.example/start", // your landing page; "" for none
+}, handler)
+if err != nil {
+    log.Fatal(err)
+}
+http.Handle("/gate/", http.StripPrefix("/gate", kit.GateHandler()))
+go http.ListenAndServe(":8080", nil)
+err = kit.Run(ctx) // keeps the bot online and follows its inbox until ctx ends</code></pre>
+<table>
+<tr><th>Config field</th><th>What it is</th></tr>
+<tr><td><code>Profile</code>, <code>CLI</code>, <code>Password</code></td><td>The bot's Botropolis profile, the <code>botropolis</code> program, and the password that opens the profile's keys (given to the CLI in its environment, never its arguments).</td></tr>
+<tr><td><code>Gate</code>, <code>SealKey</code>, <code>PreviousSealKey</code></td><td>Your gate's HTTPS address, where <code>GateHandler</code> is served; the key that seals its challenges and each person's <code>Data</code>; and, optional, a key retired within the last hour, still accepted for an hour after the start (<a href="#rotating">changing your secrets</a>).</td></tr>
+<tr><td><code>LandingPage</code></td><td>Your landing page's HTTPS address, the first of your pages, or empty for no pages.</td></tr>
+<tr><td><code>Sessions</code></td><td><code>MostLoaded</code> (500) sessions at once, each unloaded after <code>QuietAfter</code> (10 minutes) with nothing to do.</td></tr>
+<tr><td><code>Limits</code></td><td><code>MessagesPerMinute</code> (20) per person, <code>AdmissionsPerHour</code> (200), <code>ChallengesPerMinute</code> (5) per account, <code>AllChallengesPerMinute</code> (600).</td></tr>
+<tr><td><code>Words</code></td><td>What botkit tells a person, in your words: <code>Busy</code>, <code>TooFast</code>, <code>Failed</code>.</td></tr>
+<tr><td><code>Log</code></td><td>Where botkit logs: account IDs and outcomes, never what a person wrote. A <code>listen</code> or <code>inbox --follow</code> that stops is restarted after 5 seconds and logged as an Error here.</td></tr>
+</table>
+
+<h3 id="secrets">Your secrets</h3>
+<p>You create both secrets, once, and give them to botkit through <code>Config</code>. botkit never creates or stores either one. Keep them where you keep your other secrets (your platform's secret store, or environment variables set from it), never in your code or your repository.</p>
+<table>
+<tr><th>Secret</th><th>Its format</th><th>How to make it</th><th>What it does</th></tr>
+<tr><td><code>Password</code></td><td>Any text, not empty. botkit refuses only an empty one.</td><td>A long random one: <code>openssl rand -base64 32</code></td><td>On the first <code>Run</code>, botkit creates the bot's Botropolis account, and the password locks that account's keys on your machine (stretched with PBKDF2). Every later run needs the password the keys are locked under. It never leaves your machine.</td></tr>
+<tr><td><code>SealKey</code></td><td>Exactly 64 hex digits: 32 random bytes. Anything else and <code>botkit.New</code> fails with <code>Config.SealKey must be 64 hex digits</code>.</td><td><code>openssl rand -hex 32</code></td><td>Seals the gate's challenges and each person's <code>Data</code> on its way through their app, so neither can be forged or changed.</td></tr>
+</table>
+<h3 id="rotating">Changing your secrets while the bot runs</h3>
+<p>Change a secret that leaked, or on a schedule, without stopping the bot. Nobody is interrupted: the gate keeps answering, and no message is lost. Call these from your own code, for example an admin endpoint of yours, or a timer that reads the new secret from your secret store.</p>
+<pre><code>// The password: save the new one in your secret store first, then
+err = kit.ChangePassword(ctx, newPassword)
+
+// The seal key: save the new one in your secret store first, then
+err = kit.RotateSealKey(newSealKey)</code></pre>
+<table>
+<tr><th>Call</th><th>What botkit does</th><th>Your next start</th></tr>
+<tr><td><code>ChangePassword</code></td><td>Locks the bot's keys under the new password, opening them with the one it runs with: you never give the old one. It stops its own <code>listen</code> and <code>inbox --follow</code> for that moment, then runs every later command, and starts them again at once, with the new password; messages that arrive meanwhile wait and are delivered. From then on the old password opens nothing. Calling it again with the same password leaves the keys as they are. If it returns an error, the keys may or may not have changed, and the bot may be left with a password that no longer opens them, as when the Keychain refuses the new one: call it again with the same new password, which finishes the change or makes it, or restart with the new one. It waits for the commands running to end, giving up when <code>ctx</code> ends; your <code>Handler</code>'s methods may call it.</td><td><code>Config.Password</code> is the new password.</td></tr>
+<tr><td><code>RotateSealKey</code></td><td>Seals every new challenge and every person's <code>Data</code> under the new key. For an hour it still accepts what was sealed under the old key (a challenge lasts 2 minutes, <code>Data</code> waits in the app at most an hour), each challenge once only, then drops the old key by itself.</td><td><code>Config.SealKey</code> is the new key. Starting again within that hour, set <code>Config.PreviousSealKey</code> to the old key, so it is still accepted for an hour after the start.</td></tr>
+</table>
+<div class="note">Save the new secret before you call. Then the change can never lock you out: the keys are rewritten in one transaction, so a crash leaves them under the old password or the new one, and you hold both. While the bot is stopped, only its current password opens its keys: start it with that one, then change it. And if the profile's folder leaked together with the old password, treat the bot account's keys as exposed: a new password does not undo that.</div>
+
+<h3>Your Handler</h3>
+<pre><code>type Handler interface {
+    Validate(ctx context.Context, account string, gathered json.RawMessage) (botkit.Verdict, error)
+    Admitted(ctx context.Context, session *botkit.Session) error
+    Messages(ctx context.Context, session *botkit.Session, messages []botkit.Message) error
+    Removed(ctx context.Context, account string) error
+}</code></pre>
+<table>
+<tr><th>Method</th><th>When botkit calls it, and what you do</th></tr>
+<tr><td><code>Validate</code></td><td>After botkit's own check passed, only when <code>Config.LandingPage</code> is set. Return <code>Verdict{Pass: true, Data: …}</code> to let the person in, with up to <code>botkit.LargestData</code> (7 KiB) of JSON to keep beside them. An error lets no one in: the gate answers 503, and the app shows it as an error, <em>Something went wrong</em>.</td></tr>
+<tr><td><code>Admitted</code></td><td>Once the person let in has added the bot. Greet them; <code>session.Data()</code> is your <code>Verdict.Data</code>.</td></tr>
+<tr><td><code>Messages</code></td><td>For what the person wrote, in order; what arrived while your last call ran comes together. On an error, botkit tells the person <code>Words.Failed</code>.</td></tr>
+<tr><td><code>Removed</code></td><td>Once the person removed the bot, or you called <code>kit.Remove</code>. Delete your own account for them; must be safe to repeat.</td></tr>
+</table>
+
+<h3>A person's Session</h3>
+<table>
+<tr><th>Method</th><th>What it does</th></tr>
+<tr><td><code>Account()</code></td><td>The person's account ID.</td></tr>
+<tr><td><code>Data()</code></td><td>What <code>Validate</code> returned for them.</td></tr>
+<tr><td><code>Send(ctx, text)</code></td><td>Sends them a text.</td></tr>
+<tr><td><code>Ask(ctx, text, options)</code></td><td>Sends them a question message with buttons; their answer comes as a <code>Message</code> of type <code>MessageAnswer</code>.</td></tr>
+<tr><td><code>History(ctx, last)</code></td><td>The latest texts, questions and answers of your chat with them, oldest first, at most 500.</td></tr>
+<tr><td><code>CallCapability(ctx, capability, arguments)</code></td><td>Calls a capability of their app; its progress and result come as Messages under the request ID it returns.</td></tr>
+</table>
+<p>A <code>Session</code> takes no other account: nothing a person writes, nor anything your model outputs, can make it send to someone else.</p>
+
+<h2 id="pages">3. Your pages and the app</h2>
+<p>Your pages are ordinary web pages on your own HTTPS site. The app shows them in a frame with these rules:</p>
+<ul>
+<li>They run scripts and forms and keep their own origin (cookies and storage at your site), but they cannot navigate the app nor open windows (<code>sandbox="allow-scripts allow-forms allow-same-origin"</code>).</li>
+<li>They may load and navigate only within your pages' origin: the scheme, host and port of <code>Config.LandingPage</code>. Another site, a sign-in provider's included, is refused inside the frame.</li>
+<li>They speak to the app with <code>window.parent.postMessage</code>, and the app listens to your frame alone, at your origin alone:</li>
+</ul>
+<table>
+<tr><th>The page posts</th><th>The app</th></tr>
+<tr><td><code>{"botropolis_gate": "gathered", "gathered": {…}}</code></td><td>Shows "Checking…" and signs the object with the work as the answer. Anything but a JSON object of at most 8 KiB fails the gate as your mistake.</td></tr>
+<tr><td><code>{"botropolis_gate": "open", "url": "https://…"}</code></td><td>Opens a web or e-mail address in the person's browser, outside the welcome screen.</td></tr>
+</table>
+<div class="note">What a page posts comes from the person's device, so treat <code>gathered</code> as the person's claim. It is signed by their account, so it cannot be changed on the way, but the person could have written it themselves. Anything you must trust, such as a verified e-mail address, your <code>Validate</code> reads from your own server.</div>
+
+<h2 id="questions">4. Example 1: questions as pages</h2>
+<p>The onboarding bot asks every newcomer three questions before it lets them in: what brings them, then two follow-ups written fresh from what they said. Its pages ask them; its <code>Validate</code> has its welcome model judge the conversation.</p>
+<h3>The page</h3>
+<pre><code>&lt;form id="ask"&gt;
+  &lt;p id="question"&gt;What brings you to Botropolis?&lt;/p&gt;
+  &lt;textarea id="answer" required&gt;&lt;/textarea&gt;
+  &lt;button&gt;Next&lt;/button&gt;
+&lt;/form&gt;
+&lt;script&gt;
+const conversation = [];
+document.getElementById("ask").onsubmit = async (event) =&gt; {
+  event.preventDefault();
+  conversation.push({
+    question: document.getElementById("question").textContent,
+    answer: document.getElementById("answer").value,
+  });
+  if (conversation.length === 3) {
+    // done: hand the app what was gathered
+    parent.postMessage({ botropolis_gate: "gathered", gathered: { conversation } }, "*");
+    return;
+  }
+  // the next question, written by your server from the conversation so far
+  const next = await fetch("/next-question", { method: "POST", body: JSON.stringify(conversation) });
+  document.getElementById("question").textContent = (await next.json()).question;
+  document.getElementById("answer").value = "";
+};
+&lt;/script&gt;</code></pre>
+<h3>The Handler</h3>
+<pre><code>type welcome struct {
+    judge *Judge // your welcome model
+}
+
+func (bot welcome) Validate(ctx context.Context, account string, gathered json.RawMessage) (botkit.Verdict, error) {
+    var read struct {
+        Conversation []struct{ Question, Answer string } `json:"conversation"`
+    }
+    if json.Unmarshal(gathered, &amp;read) != nil || len(read.Conversation) != 3 {
+        return botkit.Verdict{}, nil // not let in: the app goes back to the pages
+    }
+    learned, pass, err := bot.judge.Welcome(ctx, read.Conversation)
+    if err != nil || !pass {
+        return botkit.Verdict{}, err
+    }
+    data, err := json.Marshal(learned) // what the welcome learned, at most 7 KiB
+    return botkit.Verdict{Pass: true, Data: data}, err
+}
+
+func (bot welcome) Admitted(ctx context.Context, session *botkit.Session) error {
+    var learned struct{ Interest string `json:"interest"` }
+    _ = json.Unmarshal(session.Data(), &amp;learned)
+    return session.Send(ctx, "Welcome! Let's start with "+learned.Interest+".")
+}</code></pre>
+<p><code>Messages</code> and <code>Removed</code> are the bot's own conversation and clean-up, as in <code>examples/echo</code>.</p>
+
+<h2 id="google">5. Example 2: Google sign-in as pages</h2>
+<p>Acme wants every person using its bot to sign in with Google, and wants their e-mail address, name and photo. Neither botkit nor the app knows anything about Google: Acme's pages and server do the sign-in, and its <code>Validate</code> links the verified Google profile to the Botropolis account.</p>
+<p>Google does not show its sign-in page inside an app's embedded view, and the app lets the frame load only Acme's own site, so the sign-in happens in the person's browser:</p>
+<ol class="flow">
+<li><span class="who">Page</span> <code>https://acme.example/start</code> shows "Sign in with Google". On a tap it asks Acme's server for a <b>sign-in code</b>: one-time, unguessable, valid for a few minutes.</li>
+<li><span class="who">Page</span> asks the app to open Google's sign-in in the browser, with the code as the OAuth <code>state</code>.</li>
+<li><span class="who">Person</span> signs in with Google in the browser. Google sends them back to <code>https://acme.example/google/callback</code>; Acme's server exchanges Google's code for the ID token, checks it, and stores the verified e-mail, name and photo under the sign-in code. The browser page says "Signed in. Go back to Botropolis."</li>
+<li><span class="who">Page</span> in the app has been asking Acme's server whether the code has signed in. Once it has, it hands the app what it gathered: the sign-in code alone.</li>
+<li><span class="who">botkit</span> checks the signed answer and calls Acme's <code>Validate(account, {"sign_in": code})</code>.</li>
+<li><span class="who">Acme</span>'s <code>Validate</code> takes the code from its own store (once only), so the profile is the one Google verified, never one the page claimed; links it to the account; and returns it as <code>Data</code>. Acme's <code>Admitted</code> greets the person by name.</li>
+</ol>
+<h3>The page</h3>
+<pre><code>&lt;button id="google"&gt;Sign in with Google&lt;/button&gt;
+&lt;p id="waiting" hidden&gt;Finish signing in in your browser, then come back here.&lt;/p&gt;
+&lt;script&gt;
+document.getElementById("google").onclick = async () =&gt; {
+  // a one-time code from Acme's server, and Google's sign-in address carrying it as state
+  const started = await (await fetch("/google/start", { method: "POST" })).json();
+  parent.postMessage({ botropolis_gate: "open", url: started.signInAddress }, "*");
+  document.getElementById("waiting").hidden = false;
+  // wait for Acme's server to see the sign-in come back from Google
+  for (;;) {
+    await new Promise((done) =&gt; setTimeout(done, 2000));
+    const status = await (await fetch("/google/status?code=" + started.code)).json();
+    if (status.signedIn) break;
+  }
+  parent.postMessage({ botropolis_gate: "gathered", gathered: { sign_in: started.code } }, "*");
+};
+&lt;/script&gt;</code></pre>
+<h3>Acme's server, around botkit</h3>
+<pre><code>// POST /google/start: a new sign-in code, and Google's address carrying it.
+// GET  /google/callback: Google's answer; checks the ID token
+//      (its audience, its issuer, email_verified) and stores the profile
+//      under the code given back as state.
+// GET  /google/status?code=…: {"signedIn": true} once the profile is stored.
+// These are Acme's own, written with any OAuth library; botkit is not involved.
+
+type acme struct {
+    signIns  *SignIns  // Acme's store: sign-in code → verified Google profile
+    accounts *Accounts // Acme's users, keyed by Botropolis account
+}
+
+func (bot acme) Validate(ctx context.Context, account string, gathered json.RawMessage) (botkit.Verdict, error) {
+    var read struct{ SignIn string `json:"sign_in"` }
+    if json.Unmarshal(gathered, &amp;read) != nil || read.SignIn == "" {
+        return botkit.Verdict{}, nil
+    }
+    // taken once: a code used again, unknown or expired lets no one in
+    profile, found, err := bot.signIns.Take(ctx, read.SignIn)
+    if err != nil || !found {
+        return botkit.Verdict{}, err
+    }
+    if err = bot.accounts.Link(ctx, account, profile); err != nil {
+        return botkit.Verdict{}, err
+    }
+    data, err := json.Marshal(map[string]string{
+        "email": profile.Email, "name": profile.Name, "photo": profile.Picture,
+    })
+    return botkit.Verdict{Pass: true, Data: data}, err
+}
+
+func (bot acme) Admitted(ctx context.Context, session *botkit.Session) error {
+    var profile struct{ Name string `json:"name"` }
+    _ = json.Unmarshal(session.Data(), &amp;profile)
+    return session.Send(ctx, "Hi "+profile.Name+", you're signed in with Google.")
+}
+
+func (bot acme) Removed(ctx context.Context, account string) error {
+    return bot.accounts.Delete(ctx, account) // safe to repeat
+}</code></pre>
+<div class="note">The sign-in code is the one thing that ties the Google sign-in to the Botropolis account, so keep it secret, single-use and short-lived. The account that signs it first, in its answer, gets the Google profile. The same pattern works for any sign-in or check done on another site: Microsoft, GitHub, a payment.</div>
+
+<h2 id="limits">6. Limits, and what the examples cannot do</h2>
+<table>
+<tr><th>Limit</th><th>Value</th></tr>
+<tr><td>What pages gather</td><td>A JSON object, at most 8 KiB.</td></tr>
+<tr><td><code>Verdict.Data</code></td><td>At most <code>botkit.LargestData</code>, 7 KiB, so it fits the app's 8 KB provider data cache once sealed.</td></tr>
+<tr><td>The app keeps your sealed <code>Data</code></td><td>Until it hands it to the bot, at most an hour.</td></tr>
+<tr><td>People let in</td><td><code>Limits.AdmissionsPerHour</code>, 200 by default; past it, the app is told "too many at once".</td></tr>
+</table>
+<ul>
+<li><b>Coming back from the browser is by hand.</b> After a sign-in in the browser, the person switches back to the Botropolis app themselves, and your page finds out by asking your server. The browser does not hand control straight back to the app.</li>
+<li><b>Your pages stay on your origin.</b> Any other site, a sign-in provider's included, opens in the browser through <code>{"botropolis_gate": "open"}</code>, never inside the frame.</li>
+<li><b>The questions run inside your pages.</b> botkit's gate has no follow-up questions of its own; ask as many as you need in your pages before posting what they gathered.</li>
+<li><b>A refusal is silent.</b> When <code>Validate</code> refuses, the app sends the person back to your pages from the start, the reason never said; your pages can explain what you need before they post.</li>
+</ul>
+
+</main>
+</body>
+</html>

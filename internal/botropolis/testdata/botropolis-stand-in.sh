@@ -9,7 +9,8 @@
 #                                           prints $STAND_IN_EVENTS (a file), then waits,
 #                                           or ends at once with $STAND_IN_INBOX_ENDS set; with
 #                                           $STAND_IN_EVENTS_AFTER set, only once that file is there
-#   listen                                  waits, or ends at once with $STAND_IN_LISTEN_ENDS set
+#   listen                                  records its process ID in `listen-processes`, then
+#                                           waits, or ends at once with $STAND_IN_LISTEN_ENDS set
 #   id                                      prints the account ID, 40 a's
 #   allowlist add <account> ...             keeps it in `allowlist`
 #   allowlist remove <account> ...          takes it out of `allowlist`
@@ -23,11 +24,24 @@
 #                                           in $BOTROPOLIS_HOME, or the records when none is set;
 #                                           once it is there, fails as the CLI does
 #   any other                               prints {}
+#   account password                        records in `overlaps` each `listen` or `inbox --follow`
+#                                           still running, and a slow run not yet ended; fails
+#                                           unless its password or the new one opens the keys,
+#                                           the one in `keys-under` (any, before the first
+#                                           change), then writes the new one there, as the CLI
+#                                           locks the keys under it; after the write, with
+#                                           $STAND_IN_KEYCHAIN_REFUSES set, fails every run, as
+#                                           the CLI does when the Keychain refuses; with
+#                                           $STAND_IN_TIMES_OUT_ONCE set, fails its first run,
+#                                           as one whose time ran out
 # A run whose arguments hold $STAND_IN_FAIL fails, saying "stand-in failure".
+# A run whose arguments hold $STAND_IN_SLOW takes 0.3 seconds, marked
+# running by `slow-running` meanwhile.
 records="$STAND_IN_RECORDS"
 echo "$*" >> "$records/arguments"
-echo "== $*" >> "$records/environment"
-env >> "$records/environment"
+# the environment in one write, so runs at once do not interleave theirs
+{ echo "== $*"; env; } > "$records/environment.$$"
+cat "$records/environment.$$" >> "$records/environment"; rm "$records/environment.$$"
 case "$*" in
   *"--args -"*|*"send "*" -"*|*"--question -"*|*"--trace -"*) cat >> "$records/input"; echo "--" >> "$records/input" ;;
 esac
@@ -36,9 +50,31 @@ if [ -n "$STAND_IN_FAIL" ]; then
     *"$STAND_IN_FAIL"*) echo "stand-in failure" >&2; exit 1 ;;
   esac
 fi
+if [ -n "$STAND_IN_SLOW" ]; then
+  case "$*" in
+    *"$STAND_IN_SLOW"*) : > "$records/slow-running"; sleep 0.3; rm "$records/slow-running" ;;
+  esac
+fi
 case "$1" in
   account)
     case "$2" in
+      password)
+        for process in $(cat "$records/listen-processes" "$records/inbox-processes" 2>/dev/null); do
+          kill -0 "$process" 2>/dev/null && echo "running $process" >> "$records/overlaps"
+        done
+        [ -e "$records/slow-running" ] && echo "slow" >> "$records/overlaps"
+        if [ -e "$records/keys-under" ] && [ "$BOTROPOLIS_NEW_PASSWORD" != "$(cat "$records/keys-under")" ] \
+          && [ "$BOTROPOLIS_PASSWORD" != "$(cat "$records/keys-under")" ]; then
+          echo "wrong password" >&2; exit 1
+        fi
+        printf '%s' "$BOTROPOLIS_NEW_PASSWORD" > "$records/keys-under"
+        if [ -n "$STAND_IN_KEYCHAIN_REFUSES" ]; then
+          echo "the Keychain refused" >&2; exit 1
+        fi
+        if [ -n "$STAND_IN_TIMES_OUT_ONCE" ] && [ ! -e "$records/timed-out" ]; then
+          : > "$records/timed-out"; echo "timed out" >&2; exit 1
+        fi
+        printf '{}\n' ;;
       create)
         made="${BOTROPOLIS_HOME:-$records}/made"
         if [ -e "$made" ]; then echo "this profile already has an account" >&2; exit 1; fi
@@ -51,7 +87,7 @@ case "$1" in
     fi
     echo $$ >> "$records/inbox-processes"
     cat "$STAND_IN_EVENTS"; [ -n "$STAND_IN_INBOX_ENDS" ] && exit 1; exec sleep 600 ;;
-  listen) [ -n "$STAND_IN_LISTEN_ENDS" ] && exit 1; exec sleep 600 ;;
+  listen) echo $$ >> "$records/listen-processes"; [ -n "$STAND_IN_LISTEN_ENDS" ] && exit 1; exec sleep 600 ;;
   id) echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;
   allowlist)
     case "$2" in

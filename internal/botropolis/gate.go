@@ -59,7 +59,9 @@ const CheckWait time.Duration = 10 * time.Second
 // turn that lets one answer through at a time: held while its one place is
 // taken, waited for no longer than the answer's deadline.
 type sharedCheck struct {
-	turn    chan struct{}
+	turn chan struct{}
+	// ended is set by Stop: no check starts again.
+	ended   bool
 	command *exec.Cmd
 	writes  io.WriteCloser
 	reads   *bufio.Reader
@@ -106,11 +108,12 @@ func (gate GateCommandLine) Challenge(callContext context.Context, account strin
 }
 
 // Check checks answer, as the app sent it, with the running `gate check
-// --serve`, started first when none runs; one that fails is stopped, so
-// the next answer starts it afresh, as is one that takes longer than its
-// wait or than callContext's deadline leaves. An answer that is no JSON is
-// refused without it. Answers are checked one at a time, one waiting its
-// turn no longer than callContext allows.
+// --serve`, started first when none runs, unless Stop has ended it; one
+// that fails is stopped, so the next answer starts it afresh, as is one
+// that takes longer than its wait or than callContext's deadline
+// leaves. An answer that is no JSON is refused without it. Answers are
+// checked one at a time, one waiting its turn no longer than
+// callContext allows.
 func (gate GateCommandLine) Check(callContext context.Context, answer []byte) (GateChecked, error) {
 	var line bytes.Buffer
 	var err error
@@ -130,6 +133,9 @@ func (gate GateCommandLine) Check(callContext context.Context, answer []byte) (G
 	var bounded bool
 	if deadline, bounded = callContext.Deadline(); bounded {
 		wait = min(wait, time.Until(deadline))
+	}
+	if check.ended {
+		return GateChecked{}, ErrCheckStopped
 	}
 	if check.command == nil {
 		if err = gate.startCheck(); err != nil {
@@ -170,10 +176,16 @@ func (gate GateCommandLine) Check(callContext context.Context, answer []byte) (G
 	return checked, nil
 }
 
-// Stop stops the running `gate check --serve`, if one runs.
+// ErrCheckStopped is Check's error once Stop has stopped the check.
+var ErrCheckStopped error = errors.New("botropolis gate check: stopped")
+
+// Stop stops the running `gate check --serve`, if one runs, for good: a
+// Check after it, such as one that raced it, starts none again and fails
+// with ErrCheckStopped.
 func (gate GateCommandLine) Stop() {
 	gate.checking.turn <- struct{}{}
 	defer func() { <-gate.checking.turn }()
+	gate.checking.ended = true
 	gate.checking.stop()
 }
 

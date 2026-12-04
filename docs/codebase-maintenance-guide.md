@@ -169,11 +169,10 @@ keeps only scope, priorities and what is next. `CLAUDE.md` §Current state
 keeps only what is in flight. The first whole-codebase run moves the
 criteria still in `development-plan.md` into the design docs.
 
-**The bot developer guide**, `site/developers.html`, is checked against
+**The bot developer guide**,
+[`bot-developer-guide.html`](bot-developer-guide.html), is checked against
 the code at `origin/main` by every run, as the docs are: each statement it
-makes true of what is built, nothing planned on it, and nothing that
-[`bot-developer-guide-design.md`](bot-developer-guide-design.md) §Decided
-leaves out added to it.
+makes true of what is built, and nothing planned in it.
 
 **The knowledge drawing** of the codebase, <https://diagramtale.com/#d=53b156e6-9697-4afa-838b-9466dad16252>, is always kept up to
 date: what is stale updated, what is missing added, what no longer exists

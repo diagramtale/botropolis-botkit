@@ -11,7 +11,7 @@
 //	BOTKIT_PASSWORD     the profile's password
 //	BOTKIT_GATE         the gate's HTTPS address, served here at /gate/
 //	BOTKIT_SEAL_KEY     the seal key, 64 hex digits
-//	BOTKIT_PAGES        the first page's HTTPS address, or unset for none
+//	BOTKIT_LANDING_PAGE the landing page's HTTPS address, or unset for none
 //	BOTKIT_LISTEN       the address to serve on (:8080 when unset)
 package main
 
@@ -93,12 +93,12 @@ func main() {
 	var kit *botkit.Kit
 	var err error
 	kit, err = botkit.New(botkit.Config{
-		Profile:  os.Getenv("BOTKIT_PROFILE"),
-		CLI:      orDefault("BOTKIT_CLI", "botropolis"),
-		Password: os.Getenv("BOTKIT_PASSWORD"),
-		Gate:     os.Getenv("BOTKIT_GATE"),
-		SealKey:  os.Getenv("BOTKIT_SEAL_KEY"),
-		Pages:    os.Getenv("BOTKIT_PAGES"),
+		Profile:     os.Getenv("BOTKIT_PROFILE"),
+		CLI:         orDefault("BOTKIT_CLI", "botropolis"),
+		Password:    os.Getenv("BOTKIT_PASSWORD"),
+		Gate:        os.Getenv("BOTKIT_GATE"),
+		SealKey:     os.Getenv("BOTKIT_SEAL_KEY"),
+		LandingPage: os.Getenv("BOTKIT_LANDING_PAGE"),
 	}, echo{})
 	if err != nil {
 		log.Fatal(err)

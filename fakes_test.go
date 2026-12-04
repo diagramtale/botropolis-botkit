@@ -54,6 +54,8 @@ type account struct {
 	// record are every event given, so a later FollowEvents gives again
 	// those past the done position.
 	record []botropolis.InboxEvent
+	// password is the password last changed to, "" before any change.
+	password string
 	// listenEnds has KeepOnline report listen ending, and inboxEnds
 	// FollowEvents report `inbox --follow` ending.
 	listenEnds bool
@@ -190,6 +192,22 @@ func (bot *account) donePosition() int64 {
 	bot.lock.Lock()
 	defer bot.lock.Unlock()
 	return bot.done
+}
+
+// ChangePassword records the new password, failing when "account
+// password" is set to fail, or with callContext's cause once it has
+// ended, as the change gives up then.
+func (bot *account) ChangePassword(callContext context.Context, newPassword string) error {
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	if callContext.Err() != nil {
+		return context.Cause(callContext)
+	}
+	if bot.failing("account password") {
+		return errors.New("botropolis account password: exit status 1")
+	}
+	bot.password = newPassword
+	return nil
 }
 
 // AccountIdentifier is the bot's account ID.
@@ -443,11 +461,11 @@ func (run running) end() {
 // limits, waiting until it follows the inbox.
 func start(test *testing.T, bot *account, handler Handler, gateCommands gateCommands, config Config) running {
 	test.Helper()
-	config.Pages = "https://provider.test/start"
+	config.LandingPage = "https://provider.test/start"
 	if config.Log == nil {
 		config.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	var kit *Kit = newKit(config, handler, bot, gateCommands)
+	var kit *Kit = newKit(config, handler, bot, gateForEveryKey(gateCommands))
 	kit.retry = time.Millisecond
 	kit.cacheWait = 300 * time.Millisecond
 	var runContext context.Context
@@ -495,4 +513,9 @@ func eventually(test *testing.T, what string, done func() bool) {
 // message is a direct message from person.
 func message(person string, text string) botropolis.InboxEvent {
 	return botropolis.InboxEvent{Type: botropolis.EventMessage, From: person, Conversation: person, Text: text, MessageType: MessageText}
+}
+
+// gateForEveryKey starts gateCommands for every seal key.
+func gateForEveryKey(commands gateCommands) func(key string) gateCommands {
+	return func(string) gateCommands { return commands }
 }

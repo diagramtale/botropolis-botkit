@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -150,7 +151,19 @@ func oversizedEvent(scanner *topLevelScanner) (InboxEvent, error) {
 // ends; report hears why.
 func (commandLine BotropolisCommandLine) KeepOnline(runningContext context.Context, report func(error)) {
 	var runListen func() error = func() error {
-		return commandLine.command(runningContext, "listen").Run()
+		var runContext context.Context
+		var current string
+		var stop func()
+		var err error
+		if runContext, current, stop, err = commandLine.password.forLongRun(runningContext); err != nil {
+			return err
+		}
+		defer stop()
+		err = commandLine.command(runContext, current, "listen").Run()
+		if changedDuring(runContext) {
+			return errPasswordChanged
+		}
+		return err
 	}
 	keepRunning(runningContext, "listen", runListen, commandLine.restartDelay, report)
 }
@@ -165,43 +178,61 @@ func (commandLine BotropolisCommandLine) KeepOnline(runningContext context.Conte
 // so it is passed over; one naming no ID ends it as a misread line does.
 func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Context, handle func(InboxEvent), report func(error)) {
 	var runInbox func() error = func() error {
-		var command *exec.Cmd = commandLine.command(runningContext, "inbox", "--follow")
-		var output io.ReadCloser
+		var runContext context.Context
+		var current string
+		var stop func()
 		var err error
-		if output, err = command.StdoutPipe(); err != nil {
+		if runContext, current, stop, err = commandLine.password.forLongRun(runningContext); err != nil {
 			return err
 		}
-		if err = command.Start(); err != nil {
-			return err
+		defer stop()
+		err = commandLine.followOnce(runContext, current, handle)
+		if changedDuring(runContext) {
+			return errPasswordChanged
 		}
-		var stopFor func(cause error) error = func(cause error) error {
-			_ = command.Process.Kill()
-			_ = command.Wait()
-			return cause
-		}
-		var reader *bufio.Reader = bufio.NewReaderSize(output, 64<<10)
-		for {
-			var line []byte
-			var oversized *topLevelScanner
-			if line, oversized, err = readLine(reader); err == io.EOF {
-				return command.Wait()
-			} else if err != nil {
-				return stopFor(fmt.Errorf("reading the inbox: %w", err))
-			}
-			var event InboxEvent
-			var decodeFailure error
-			if oversized != nil {
-				event, decodeFailure = oversizedEvent(oversized)
-			} else {
-				event, decodeFailure = DecodeInboxEvent(line)
-			}
-			if decodeFailure != nil {
-				return stopFor(decodeFailure)
-			}
-			handle(event)
-		}
+		return err
 	}
 	keepRunning(runningContext, "inbox --follow", runInbox, commandLine.restartDelay, report)
+}
+
+// followOnce runs `inbox --follow` once, with the password current,
+// handing each event to handle, until it ends or runContext does.
+func (commandLine BotropolisCommandLine) followOnce(runContext context.Context, current string, handle func(InboxEvent)) error {
+	var command *exec.Cmd = commandLine.command(runContext, current, "inbox", "--follow")
+	var output io.ReadCloser
+	var err error
+	if output, err = command.StdoutPipe(); err != nil {
+		return err
+	}
+	if err = command.Start(); err != nil {
+		return err
+	}
+	var stopFor func(cause error) error = func(cause error) error {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		return cause
+	}
+	var reader *bufio.Reader = bufio.NewReaderSize(output, 64<<10)
+	for {
+		var line []byte
+		var oversized *topLevelScanner
+		if line, oversized, err = readLine(reader); err == io.EOF {
+			return command.Wait()
+		} else if err != nil {
+			return stopFor(fmt.Errorf("reading the inbox: %w", err))
+		}
+		var event InboxEvent
+		var decodeFailure error
+		if oversized != nil {
+			event, decodeFailure = oversizedEvent(oversized)
+		} else {
+			event, decodeFailure = DecodeInboxEvent(line)
+		}
+		if decodeFailure != nil {
+			return stopFor(decodeFailure)
+		}
+		handle(event)
+	}
 }
 
 // keepRunning runs run until runningContext ends, again after delay each
@@ -211,6 +242,10 @@ func keepRunning(runningContext context.Context, name string, run func() error, 
 		var err error = run()
 		if runningContext.Err() != nil {
 			return
+		}
+		if errors.Is(err, errPasswordChanged) {
+			// started again at once with the new password: no failure
+			continue
 		}
 		report(fmt.Errorf("botropolis %s ended: %v", name, err))
 		var timer *time.Timer = time.NewTimer(delay)

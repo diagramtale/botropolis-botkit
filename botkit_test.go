@@ -507,7 +507,7 @@ func TestAPersonLetInAgainDuringTheirRemovalIsLeftIn(test *testing.T) {
 
 // TestNewChecksItsConfig gives New configs missing what it needs.
 func TestNewChecksItsConfig(test *testing.T) {
-	var good Config = Config{Profile: "p", CLI: "botropolis", Password: "x", Gate: "https://provider.test/gate", SealKey: sealKey, Pages: "https://provider.test/start"}
+	var good Config = Config{Profile: "p", CLI: "botropolis", Password: "x", Gate: "https://provider.test/gate", SealKey: sealKey, LandingPage: "https://provider.test/start"}
 	var err error
 	if _, err = New(good, newProvider()); err != nil {
 		test.Fatalf("a good config: %v", err)
@@ -516,7 +516,7 @@ func TestNewChecksItsConfig(test *testing.T) {
 	bad[0].Password = ""
 	bad[1].SealKey = "short"
 	bad[2].Gate = "http://provider.test/gate"
-	bad[3].Pages = "ftp://provider.test"
+	bad[3].LandingPage = "ftp://provider.test"
 	var each Config
 	for _, each = range bad {
 		if _, err = New(each, newProvider()); err == nil {
@@ -575,7 +575,7 @@ func TestACacheSealedForAnotherAccountIsRefused(test *testing.T) {
 	var run running = start(test, bot, handler, passing(alice), Config{})
 	var cache json.RawMessage
 	var err error
-	if cache, err = run.kit.sealer.Seal(alice, json.RawMessage(`{"user":42}`)); err != nil {
+	if cache, err = run.kit.keys.Seal(alice, json.RawMessage(`{"user":42}`)); err != nil {
 		test.Fatal(err)
 	}
 	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: bob})
@@ -622,7 +622,7 @@ func TestACacheInAGroupIsIgnored(test *testing.T) {
 	var run running = start(test, bot, handler, passing(alice), Config{})
 	var cache json.RawMessage
 	var err error
-	if cache, err = run.kit.sealer.Seal(alice, json.RawMessage(`{"user":42}`)); err != nil {
+	if cache, err = run.kit.keys.Seal(alice, json.RawMessage(`{"user":42}`)); err != nil {
 		test.Fatal(err)
 	}
 	bot.give(botropolis.InboxEvent{Type: botropolis.EventMessage, From: alice, Conversation: "group-1", MessageType: botropolis.MessageTrace, Text: "botropolis-provider-data " + string(cache)})
@@ -710,7 +710,7 @@ func TestPeopleWhoNeverAddTheBotAreForgottenAfterAnHour(test *testing.T) {
 	answer(test, run.kit)
 	var cache json.RawMessage
 	var err error
-	if cache, err = run.kit.sealer.Seal(bob, json.RawMessage(`{"user":7}`)); err != nil {
+	if cache, err = run.kit.keys.Seal(bob, json.RawMessage(`{"user":7}`)); err != nil {
 		test.Fatal(err)
 	}
 	bot.give(botropolis.InboxEvent{Type: botropolis.EventMessage, From: bob, Conversation: bob, MessageType: botropolis.MessageTrace, Text: providerdata.TracePrefix + string(cache)})
@@ -858,7 +858,7 @@ func TestListenOrTheInboxEndingIsLoggedAsAnError(test *testing.T) {
 // TestTheQuietAreLookedForByATickerOfTheUnloadPeriod checks the ticker
 // unloadQuiet starts ticks every unloadPeriod of the QuietAfter set.
 func TestTheQuietAreLookedForByATickerOfTheUnloadPeriod(test *testing.T) {
-	var kit *Kit = newKit(Config{Sessions: SessionConfig{QuietAfter: 90 * time.Second}}, newProvider(), newAccount(), passing(alice))
+	var kit *Kit = newKit(Config{Sessions: SessionConfig{QuietAfter: 90 * time.Second}}, newProvider(), newAccount(), gateForEveryKey(passing(alice)))
 	var periods []time.Duration
 	kit.tickerFor = func(period time.Duration) *time.Ticker {
 		periods = append(periods, period)

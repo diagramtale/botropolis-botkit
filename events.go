@@ -182,7 +182,7 @@ const cacheWait time.Duration = 15 * time.Second
 func (kit *Kit) receiveCache(account string, trace string) {
 	var data json.RawMessage
 	var err error
-	if data, err = kit.sealer.Open(account, trace); err != nil {
+	if data, err = kit.keys.Open(account, trace); err != nil {
 		kit.log.Warn("a bot provider data cache refused", "account", account, "error", err.Error())
 		return
 	}
@@ -234,7 +234,7 @@ func (kit *Kit) awaitCache(callContext context.Context, account string) {
 // write or read that fails is tried again until it is done; an error
 // only when callContext ends first.
 func (kit *Kit) dataOf(callContext context.Context, account string, admitted bool) (json.RawMessage, error) {
-	if admitted && kit.config.Pages != "" {
+	if admitted && kit.config.LandingPage != "" {
 		kit.lock.Lock()
 		var have bool
 		_, have = kit.data[account]

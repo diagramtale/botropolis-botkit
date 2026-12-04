@@ -126,13 +126,13 @@ type fixture struct {
 func newFixture(pages string, admissionsAnHour int, challengesAMinute int) fixture {
 	var made fixture = fixture{challenges: &challenges{}, judge: &judge{}, admissions: &admissions{}}
 	made.gate = Gate{
-		Challenger: made.challenges,
-		Checker:    checks{},
-		Pages:      pages,
-		Validate:   made.judge.validate,
-		Admitter:   made.admissions.Admit,
-		Limits:     limits.NewLimits(admissionsAnHour, challengesAMinute, 1000, 10),
-		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Challenger:  made.challenges,
+		Checker:     checks{},
+		LandingPage: pages,
+		Validate:    made.judge.validate,
+		Admitter:    made.admissions.Admit,
+		Limits:      limits.NewLimits(admissionsAnHour, challengesAMinute, 1000, 10),
+		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	return made
 }

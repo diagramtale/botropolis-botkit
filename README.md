@@ -22,18 +22,20 @@ bot provider needs, so a provider writes only its own logic:
 
 The decisions, the design and the acceptance criteria are in
 [`docs/botkit-design.md`](docs/botkit-design.md), and the parts are in
-[`docs/architecture.md`](docs/architecture.md).
+[`docs/architecture.md`](docs/architecture.md). How a person reaches a
+bot, the API, and two worked examples (questions and Google sign-in as
+pages) are in [`docs/bot-developer-guide.html`](docs/bot-developer-guide.html).
 
 ## Use
 
 ```go
 kit, err := botkit.New(botkit.Config{
-    Profile:  "my-bot",                      // the bot's Botropolis profile
-    CLI:      "/usr/local/bin/botropolis",
-    Password: password,                      // opens the profile's keys
-    Gate:     "https://example.com/gate",    // where GateHandler is served
-    SealKey:  sealKey,                       // 64 hex digits, secret
-    Pages:    "https://example.com/start",   // "" for no pages of its own
+    Profile:     "my-bot",                    // the bot's Botropolis profile
+    CLI:         "/usr/local/bin/botropolis",
+    Password:    password,                    // opens the profile's keys
+    Gate:        "https://example.com/gate",  // where GateHandler is served
+    SealKey:     sealKey,                     // 64 hex digits, secret
+    LandingPage: "https://example.com/start", // "" for no pages of its own
 }, myHandler)
 
 http.Handle("/gate/", http.StripPrefix("/gate", kit.GateHandler()))
@@ -42,6 +44,12 @@ go kit.Run(ctx)
 // When the provider closes a person's account itself:
 err = kit.Remove(ctx, account)
 ```
+
+`Kit.ChangePassword` and `Kit.RotateSealKey` change the secrets while the
+bot runs, with no interruption, and `Config.PreviousSealKey` keeps a
+retired seal key accepted for an hour after a restart
+([`docs/bot-developer-guide.html`](docs/bot-developer-guide.html), *Your
+secrets*).
 
 `myHandler` implements `botkit.Handler`: `Validate`, `Admitted`,
 `Messages` and `Removed`. [`examples/echo`](examples/echo/main.go) is a

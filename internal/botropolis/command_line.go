@@ -34,7 +34,7 @@ const largestFailureText int = 300
 type BotropolisCommandLine struct {
 	program      string
 	profile      string
-	password     string
+	password     *password
 	restartDelay time.Duration
 }
 
@@ -44,16 +44,16 @@ type BotropolisCommandLine struct {
 // secret, and the password; the Botropolis home is BOTROPOLIS_HOME there,
 // or the CLI's default.
 func NewBotropolisCommandLine(program string, profile string, password string) BotropolisCommandLine {
-	return BotropolisCommandLine{program: program, profile: profile, password: password, restartDelay: RestartDelay}
+	return BotropolisCommandLine{program: program, profile: profile, password: newPassword(password), restartDelay: RestartDelay}
 }
 
-// command builds the command for arguments, as the profile, ended when
-// commandContext is.
-func (commandLine BotropolisCommandLine) command(commandContext context.Context, arguments ...string) *exec.Cmd {
+// command builds the command for arguments, as the profile, its password
+// current, ended when commandContext is.
+func (commandLine BotropolisCommandLine) command(commandContext context.Context, current string, arguments ...string) *exec.Cmd {
 	var all []string = append([]string{}, arguments...)
 	all = append(all, "--profile", commandLine.profile)
 	var command *exec.Cmd = exec.CommandContext(commandContext, commandLine.program, all...)
-	command.Env = append(os.Environ(), "BOTROPOLIS_PASSWORD="+commandLine.password)
+	command.Env = append(os.Environ(), "BOTROPOLIS_PASSWORD="+current)
 	return command
 }
 
@@ -66,13 +66,21 @@ func (commandLine BotropolisCommandLine) run(runContext context.Context, input [
 }
 
 // runWith is run, with more of the environment: a secret one command
-// alone needs.
+// alone needs. The password is held while it runs, so it never runs with
+// one the keys no longer open.
 func (commandLine BotropolisCommandLine) runWith(runContext context.Context, environment []string, input []byte, private bool, arguments ...string) ([]byte, error) {
+	commandLine.password.lock.RLock()
+	defer commandLine.password.lock.RUnlock()
+	return commandLine.runAs(runContext, commandLine.password.value, environment, input, private, arguments...)
+}
+
+// runAs is runWith, with the password current, not held.
+func (commandLine BotropolisCommandLine) runAs(runContext context.Context, current string, environment []string, input []byte, private bool, arguments ...string) ([]byte, error) {
 	var bounded context.Context
 	var cancel context.CancelFunc
 	bounded, cancel = context.WithTimeout(runContext, commandTimeout)
 	defer cancel()
-	var command *exec.Cmd = commandLine.command(bounded, arguments...)
+	var command *exec.Cmd = commandLine.command(bounded, current, arguments...)
 	command.Env = append(command.Env, environment...)
 	if input != nil {
 		command.Stdin = bytes.NewReader(input)
@@ -154,4 +162,34 @@ func (commandLine BotropolisCommandLine) Done(callContext context.Context, event
 	var err error
 	_, err = commandLine.run(callContext, nil, false, "done", strconv.FormatInt(eventNumber, 10))
 	return err
+}
+
+// ChangePassword locks the profile's keys under newPassword with
+// `account password`, the new password in BOTROPOLIS_NEW_PASSWORD,
+// opened with the current one; then runs every later command with
+// newPassword. `listen` and `inbox --follow` are stopped first, as a
+// running `listen` would lock the keys under the old password again
+// when it next saves them, and started again at once; no other command
+// runs meanwhile. It waits for them to end, an event's handler
+// included, while callContext lasts, so a handler never calls it. Keys
+// already under newPassword are left as they are. A change whose time
+// ran out after the keys were written is found by asking again with
+// newPassword as the current one, and taken as made. One whose Keychain
+// update fails fails on every run, so its error is returned, the keys
+// under newPassword.
+func (commandLine BotropolisCommandLine) ChangePassword(callContext context.Context, newPassword string) error {
+	var environment []string = []string{"BOTROPOLIS_NEW_PASSWORD=" + newPassword}
+	var relock func(current string) error = func(current string) error {
+		var err error
+		if _, err = commandLine.runAs(callContext, current, environment, nil, false, "account", "password"); err == nil {
+			return nil
+		}
+		// the keys written before it failed: they open with newPassword
+		var made error
+		if _, made = commandLine.runAs(context.WithoutCancel(callContext), newPassword, environment, nil, false, "account", "password"); made == nil {
+			return nil
+		}
+		return err
+	}
+	return commandLine.password.change(callContext, newPassword, relock)
 }

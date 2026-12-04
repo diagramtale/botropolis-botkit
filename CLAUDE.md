@@ -103,6 +103,8 @@ in [`docs/botkit-design.md`](docs/botkit-design.md).
   drawn, [`docs/architecture.md`](docs/architecture.md) §The drawing):
   <https://diagramtale.com/#d=3cf53eb2-a331-493d-93d5-3681ac5d7bd8>
 - Using botkit, a provider's quick start: [`README.md`](README.md)
+- The bot developer guide, the flow, the API and two worked examples:
+  [`docs/bot-developer-guide.html`](docs/bot-developer-guide.html)
 
 Create each further canonical doc when there is real content for it, per
 [`docs/documentation-rules.md`](docs/documentation-rules.md) — not as an empty
