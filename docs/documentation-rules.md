@@ -170,19 +170,19 @@ Why a piece of work kept going wrong, and the lessons learned from it, written w
 
 ## Diagrams as First-Class Citizens
 
-Documentation here is **visual-first**. When a structure, flow, or set of relationships would read faster as a picture, the picture is mandatory, not optional: **every Architecture and Implementation doc MUST link at least one frame of the project's drawings**, and the diagram leads while prose annotates — never the reverse.
+Documentation here is **visual-first**. When a structure, flow, or set of relationships would read faster as a picture, the picture is mandatory, not optional: **every Architecture and Implementation doc MUST link at least one frame of the project's drawing**, and the diagram leads while prose annotates — never the reverse.
 
-**Format — the project's drawings.** Every diagram lives in one of two
-drawings on Diagram Tale, one frame per diagram: the architecture's
-diagrams (its C4 levels, and any flow drawn for it) in the
-[architecture drawing](https://diagramtale.com/#d=503f2e55-c41e-4843-ac17-a73669e6da45),
-the rest in the
-[knowledge drawing](https://diagramtale.com/#d=53b156e6-9697-4afa-838b-9466dad16252).
+**Format — the project's drawing.** Every diagram lives in botkit's
+drawing on Diagram Tale, one frame per diagram (`CLAUDE.md` lists it).
 A doc links to the drawing and names the frame; docs carry no Mermaid or
-image diagrams. The owner (2026-11-08): *"all of our architecture diagram
-should be maintained in this drawing"*. The owner (2026-11-04): *"with diagramtale drawing, we don't need
-mermaid diagrams"*. Reserve image files (in an `assets/` folder beside the
-doc) for screenshots.
+image diagrams. What was adapted from freechat, under the requester's
+*"Adapt them to botkit"* (2026-12-04): freechat keeps two drawings, one
+for its architecture and one for the rest; botkit has one drawing of its
+own, so both kinds of diagram are its frames. The owner, of freechat's
+architecture drawing (2026-11-08): *"all of our architecture diagram
+should be maintained in this drawing"*. The owner (2026-11-04): *"with
+diagramtale drawing, we don't need mermaid diagrams"*. Reserve image
+files (in an `assets/` folder beside the doc) for screenshots.
 
 **Diagram types** (as frames of the drawing):
 - **C4 (architecture, by zoom):** *Context* (the system among its users and external systems) → *Container* (deployable/runtime units and how they communicate) → *Component* (a container's internal modules). Include the levels that carry meaning; the *Code* level is generated on demand from the IDE, not hand-kept.

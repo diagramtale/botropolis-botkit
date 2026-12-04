@@ -1,8 +1,11 @@
 # Agent Constitution
 
-The working rules for **freechat**. They are carried over from the owner's
-earlier project, Diagram Tale; where a rule quotes the owner, the words were
-said there, and the examples may still name that project's code.
+The working rules for **botkit** (`botropolis-botkit`). They are carried
+over from the owner's earlier projects, Diagram Tale, freechat and
+onboarding-bot; where a rule quotes the owner, the words were said there.
+Where a rule named freechat's own checks, folders or drawing, it names
+botkit's instead, each rule and its quotes kept: adapted at the
+requester's ask (2026-12-04, *"Adapt them to botkit"*).
 
 ## Iron Laws
 
@@ -15,11 +18,11 @@ Violation of any Iron Law requires immediate correction before proceeding.
 5. **Don't mock what you don't own.** Mocking code you don't own brings several problems: tests that are harder to maintain, implementation details leaking into them, and test intent obscured.
 6. **No dead code.** Remove unused functions, classes, constants, variables, and modules. Code that is not used for any purpose must be deleted, not commented out or left "for later." This includes unused variables — do not leave assigned-but-never-read variables in the code.
 7. **No tautological tests.** Every test must exercise real logic, a real function, or a real integration point. Tests that only assert the contents of a static data structure (e.g., verifying a dict literal has the keys you just typed) are not testing behavior — remove them. A test is valid only if a realistic bug could cause it to fail.
-8. **Explicit types always.** All variables, function arguments, and return types must have explicit type annotations. No untyped declarations. This applies to function signatures, class attributes, and local variables where the type is not obvious from a literal assignment. The Python in `scripts/` and `tests/` is tooling, not product, and no check enforces types there (the owner, 2026-11-15, #534: *"we don't have any product written in python"* … *"Drop the Python type check"*). For Rust, `scripts/rust_let_types_test.py` checks it (the owner, 2026-11-14, #533); a `let` whose type can't be written ends with `// type inferred: <why>` (the owner, 2026-11-18, #533: *"Allow a reasoned comment"*).
+8. **Explicit types always.** All variables, function arguments, and return types must have explicit type annotations. No untyped declarations. This applies to function signatures, class attributes, and local variables where the type is not obvious from a literal assignment. For Go, `structure_test.go` checks it (`TestEveryVariableHasItsTypeWritten`): a variable declared with `:=` but in a type switch, which Go writes no other way, or a `var` or `const` with no type, fails, as freechat's check of its Rust does (the owner, 2026-11-14). The Python in `scripts/` and `tests/` is tooling, not product, and no check enforces types there (the owner, 2026-11-15: *"we don't have any product written in python"* … *"Drop the Python type check"*); botkit has none. A declaration whose type can't be written carries a `// type inferred: <why>` comment (the owner, 2026-11-18: *"Allow a reasoned comment"*); Go has one such case, a type switch's variable, and its comment goes on the line before the `switch`, where `TestEveryVariableHasItsTypeWritten` looks for it.
 9. **Docstrings declare responsibility.** Every source file must begin with a docstring explaining what the file does, and every exported function, method, and class must have a docstring stating its single responsibility — what it is accountable for, not a restatement of its signature. The purpose is to force articulation of responsibility before writing the code; a unit whose responsibility cannot be stated in one sentence is doing too much and must be split. Private/internal helpers are exempt unless their behavior is non-obvious. Once there is code, a test checks that every source file, tests included, begins with a docstring, and the checks named in the root `README.md` find an exported item without one.
 10. **Simplest thing that works (KISS).** Keep code and design simple and stupid; never engineer beyond what is needed right now. Build for the requirement in front of you, not an imagined future. Before adding any abstraction, layer, option, indirection, config knob, or safeguard, justify it against a **concrete, present need** — if the only justification is "might need it later," "more flexible," "defense in depth," or "best practice," cut it. When two designs both satisfy the requirement, choose the one with fewer moving parts; prefer deleting over adding. Over-engineering is a defect, not diligence.
 11. **Touch only what the change requires.** Never modify code unrelated to the task at hand — no reformatting, reflowing, or restyling lines you are not functionally changing. Do not run a whole-file formatter that rewrites untouched code; format only the lines you add or edit. A diff must contain the feature/fix and nothing else, so reviewers can see exactly what changed. Pre-existing style, naming, or lint issues outside your change stay as-is unless fixing them is the task.
-12. **Views are separate from logic (MVVM).** In every user interface of the apps (not the static website, `site/`), a view (a React component, or its like on the stack chosen) only shows what its view-model offers and calls its actions; it holds no decisions, sends no server messages, and keeps no state but the purely visual (hover, focus, an animation). Every decision a screen makes lives in a view-model, a plain TypeScript class with no React, unit tested with fakes, joined to the view by a binding that holds no logic. A view that decides nothing and talks to no server (a static panel, a dialog that only opens and closes) needs no view-model: there is nothing to separate. The owner (2026-10-24), offered this or lighter ways: *"A. let's add it as a iron rule for every agent to follow"*. The static website was left out by the owner's choice (2026-11-11, option B in #319). How the files are named and laid out: each user interface's own `README.md`.
+12. **Views are separate from logic (MVVM).** In every user interface (not a static website), a view (a React component, or its like on the stack chosen) only shows what its view-model offers and calls its actions; it holds no decisions, sends no server messages, and keeps no state but the purely visual (hover, focus, an animation). Every decision a screen makes lives in a view-model, a plain TypeScript class with no React, unit tested with fakes, joined to the view by a binding that holds no logic. A view that decides nothing and talks to no server (a static panel, a dialog that only opens and closes) needs no view-model: there is nothing to separate. The owner (2026-10-24), offered this or lighter ways: *"A. let's add it as a iron rule for every agent to follow"*. A static website was left out by the owner's choice (2026-11-11, option B). botkit has no user interface; the rule holds for any it gains. How the files are named and laid out: each user interface's own `README.md`.
 13. **High-level docs stay generic; a package's rules live beside its code.** `AGENTS.md` and the root `CLAUDE.md` hold only what applies to the whole repository. A rule, responsibility, boundary or convention of one package lives in a `README.md` in that package's folder, where an engineer finds it beside the code and GitHub shows it. **Before reading or changing a folder's files, read its `README.md` and those of the folders above it**: no agent tool loads them by itself, so this rule is what brings them in. Keep it true in the same change; give a new package one when it has rules of its own. A rule a test can check is checked by a test, and its `README.md` names the test rather than restating every case. Why a rule was chosen is a design decision, recorded in `docs/adr.md`, or in the feature's design doc if it shapes one feature, not in the guidance file. The owner (2026-10-25): *"yes. high level docs like CLAUDE.md and AGENTS.md should stay generic. let's make it an iron rule as well"*; and, offered `README.md` in place of `CLAUDE.md` so every agent tool and engineer reads the same file: *"yes, do it as you suggested and agreed"*.
 14. **Question a rule that no longer fits.** Every rule this repository sets exists to protect something; reason about what (Iron Law 1). When a rule does not fit the case in front of you, no longer makes sense after circumstances changed, or works against first principles, do not follow it blindly: stop and raise it with the owner before going on, saying what the rule protects, where it fails and what it costs, and offer a rewording that keeps its purpose. Do not change, break or work around it until the owner answers; changing a rule is the owner's decision (`CLAUDE.md` §Whose Decision Is It). The owner (2026-10-25): *"let's add an iron rule in AGENTS.md to always ask agents to think from the first principles. If any of our rules don't fit, doesn't make sense under the new circumstances or violate the first principles, agents should always question our existing rules and raise the problem to users"*.
 
@@ -28,8 +31,7 @@ Violation of any Iron Law requires immediate correction before proceeding.
 ## Process
 
 Every feature and fix follows one delivery flow. **Work is delivered when it
-is in a test build** ([`docs/development-plan.md`](docs/development-plan.md)
-§Delivery).
+is in a test build** (freechat's `docs/development-plan.md` §Delivery).
 
 ```
 understand the requirement
@@ -131,17 +133,15 @@ The per-doc-type ownership and the file-naming conventions
 [`CLAUDE.md`](CLAUDE.md) lists this project's canonical sources.
 
 **When to update docs:**
-- New feature/capability → `docs/product-overview.md`, its own `docs/<feature>-design.md` with its acceptance criteria
+- New feature/capability → its own `docs/<feature>-design.md` with its acceptance criteria, and the root `README.md` where a provider uses it
 - Scope, priorities, or what is next → `docs/development-plan.md`
 - New component, module, or external service, or a change to how parts interact → `docs/architecture.md`
-- A change to the architecture → its frame in the architecture drawing (`CLAUDE.md`'s table), in the same change (the owner, 2026-11-14, #531).
+- A change to the architecture → its frame in botkit's drawing (`CLAUDE.md`'s list), in the same change (the owner, 2026-11-14).
 - A design decision → `docs/adr.md` if it shapes the whole system, else the feature's `docs/<feature>-design.md`
 - Internal mechanism, algorithm, data model, config, or security detail changed → `docs/implementation.md`
-- Command, flag, or output contract changed → `apps/cli/README.md` (the CLI's commands), the feature's design doc (`docs/cli-design.md` for the CLI's own), and `crates/core/README.md` §Events (the events and their fields)
-- A change to what a bot can do or how it does it (a command, flag or output a bot uses, a message type, a service, capability or allowlist, a limit or its default, or a rule every member keeps) → `site/developers.html`, the bot developer guide, in the same change, stating only what is built ([`docs/bot-developer-guide-design.md`](docs/bot-developer-guide-design.md))
 - Dev setup or run steps changed → `README.md`
 - A package's rules, responsibilities or boundaries changed, or a new package → that package's `README.md`, and why in `docs/adr.md` or the feature's design doc
-- New canonical doc created/renamed/deleted → update the table in `CLAUDE.md`
+- New canonical doc created/renamed/deleted → update the list in `CLAUDE.md`
 - Documentation taxonomy rules changed → `docs/documentation-rules.md`
 
 **Tables and diagrams** must be formatted with consistent column padding for readability.
@@ -152,10 +152,10 @@ The per-doc-type ownership and the file-naming conventions
 
 **No GPL code from the Jami clones enters this repository**, copied,
 translated or adapted; nor any other code whose licence would bind
-freechat. Designs, protocols and ideas may be followed; source may not.
-Licences of what freechat reuses: [`docs/guide-jami-mechanism.md`](docs/guide-jami-mechanism.md)
-§Code and licences; why: [`docs/adr.md`](docs/adr.md) §Only code whose
-licence does not bind freechat.
+botkit. Designs, protocols and ideas may be followed; source may not.
+Why, and the licences of what freechat reuses: freechat's
+`docs/adr.md` §Only code whose licence does not bind freechat and
+`docs/guide-jami-mechanism.md` §Code and licences.
 
 ---
 
@@ -163,9 +163,9 @@ licence does not bind freechat.
 
 - Tests verify behavior through the public interface, not mock wiring.
 - Bug fixes require a regression test that reproduces the original failure.
-- A test, or a check in one, disabled or turned back on updates
-  [`docs/flaky-tests.md`](docs/flaky-tests.md) in the same change: every
-  test that does not run in CI, why, and what would let it run again.
+- A test, or a check in one, disabled or turned back on is recorded in
+  `docs/flaky-tests.md` (created with the first one) in the same change:
+  every test that does not run in CI, why, and what would let it run again.
 
 ---
 
@@ -354,22 +354,17 @@ segregated interfaces, and depending on interfaces.
   default, a parameter's (`save = () => …`) or a destructured name's
   (`{ onSave = () => … }`), is named too: the key or the name says what it
   does, as a method shorthand would.
-  *Checked* (#392; the owner, 2026-11-12: *"it's all about intention
-  revealing. unnamed closure is hard to readable to reveal its intent"*):
-  a function literal whose first and last lines differ is never used where
-  it is written; one line is the check's measure of *short*, and a short one
-  whose purpose is not obvious is still named, by review. Named means bound
-  to a variable by its declaration or an assignment (in Rust, a `let`,
-  `static` or `const`, or `place = ...`), or, in TypeScript, the key, class
-  field, method, default or JSX attribute (`onClick={...}`) it is the value
-  of, or the test case registered under a string name (`test`, `it`,
-  `describe` and their members, the string first, the closure last).
-  A type assertion or parentheses around it do not change where it is
-  written. Anywhere else, passed, returned or stored, it fails the checks:
-  ESLint's `freechat/named-closures` for the TypeScript and the site's
-  JavaScript (`apps/desktop/eslint-named-closures.mjs`), and
-  `scripts/rust_closures_test.py` for the Rust. No exceptions, and no
-  comment turns either off.
+  *Checked* (the owner, 2026-11-12: *"it's all about intention revealing.
+  unnamed closure is hard to readable to reveal its intent"*): a function
+  literal whose first and last lines differ is never used where it is
+  written; one line is the check's measure of *short*, and a short one
+  whose purpose is not obvious is still named, by review. Named
+  means bound to a variable by a `var` or an assignment, the value of a key
+  in a composite literal, or the subtest registered under a string name
+  (`test.Run("name", ...)`, the string first, the closure last). Anywhere
+  else, passed, returned, called in place, or started with `go` or
+  `defer`, it fails `TestEveryLongClosureIsNamed` in `structure_test.go`.
+  No exceptions.
   *Boundary:* readability outranks brevity, not correctness — a clearer
   shape that changes behavior is not a readability improvement.
 - Remove unused imports before committing.
@@ -388,4 +383,4 @@ segregated interfaces, and depending on interfaces.
 | Working rules (this constitution) | [`AGENTS.md`](AGENTS.md)                                              |
 | Documentation taxonomy            | [`docs/documentation-rules.md`](docs/documentation-rules.md)          |
 | Project docs                      | `docs/`                                                                |
-| A package's rules                 | its `README.md`; the map of packages in [`docs/architecture.md`](docs/architecture.md) §Packages |
+| A package's rules                 | its `README.md`                                                       |

@@ -1,0 +1,20 @@
+# Runs the repository's checks on every pull request and on main, on the
+# organisation's self-hosted runners, as onboarding-bot's CI does.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make check

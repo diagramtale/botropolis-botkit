@@ -1,0 +1,415 @@
+// Tests of running `botropolis` against a stand-in program of ours
+// (testdata/botropolis-stand-in.sh) that records its arguments, input and
+// environment, and prints as the CLI does.
+
+package botropolis
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// standIn returns the stand-in program's path, recording into a new folder.
+func standIn(test *testing.T) string {
+	var path string
+	var err error
+	if path, err = filepath.Abs("testdata/botropolis-stand-in.sh"); err != nil {
+		test.Fatal(err)
+	}
+	test.Setenv("STAND_IN_RECORDS", test.TempDir())
+	return path
+}
+
+// recorded is a file the stand-in wrote.
+func recorded(test *testing.T, name string) string {
+	var read []byte
+	var err error
+	if read, err = os.ReadFile(filepath.Join(os.Getenv("STAND_IN_RECORDS"), name)); err != nil {
+		test.Fatal(err)
+	}
+	return string(read)
+}
+
+// TestPrivateWordsGoOnStandardInputNeverInArguments runs each command that
+// carries a person's words, and the password, and checks where each went.
+func TestPrivateWordsGoOnStandardInputNeverInArguments(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "the-password")
+	var callContext context.Context = context.Background()
+	var request string
+	var err error
+	if request, err = commandLine.CallCapability(callContext, "person-1", "inspect_act", json.RawMessage(`{"session":"private arguments"}`)); err != nil || request != "request-inspect_act" {
+		test.Fatalf("request %q, %v", request, err)
+	}
+	if err = commandLine.Ask(callContext, "person-1", "private question", []string{"private option"}); err != nil {
+		test.Fatal(err)
+	}
+	if err = commandLine.Send(callContext, "person-1", "private answer"); err != nil {
+		test.Fatal(err)
+	}
+	var arguments string = recorded(test, "arguments")
+	var wanted string = "capabilities call person-1 person-1 inspect_act --args - --profile onboarding\n" +
+		"send person-1 --question - --profile onboarding\n" +
+		"send person-1 - --profile onboarding\n"
+	if arguments != wanted {
+		test.Errorf("arguments:\n%s\nwanted:\n%s", arguments, wanted)
+	}
+	var input string = recorded(test, "input")
+	var private string
+	for _, private = range []string{"private arguments", "private question", "private option", "private answer", "the-password"} {
+		if strings.Contains(arguments, private) {
+			test.Errorf("%q is in the arguments", private)
+		}
+	}
+	for _, private = range []string{"private arguments", "private question", "private option", "private answer"} {
+		if !strings.Contains(input, private) {
+			test.Errorf("%q did not go on standard input", private)
+		}
+	}
+	if !strings.Contains(recorded(test, "environment"), "BOTROPOLIS_PASSWORD=the-password") {
+		test.Errorf("the password is not in the environment")
+	}
+}
+
+// TestAFailedPrivateCommandDoesNotQuoteWhatItSaid fails a send and an
+// allowlist add, and checks only the allowlist add quotes the CLI.
+func TestAFailedPrivateCommandDoesNotQuoteWhatItSaid(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
+	test.Setenv("STAND_IN_FAIL", "person-1")
+	var err error = commandLine.Send(context.Background(), "person-1", "private words")
+	if err == nil || strings.Contains(err.Error(), "stand-in failure") {
+		test.Fatalf("got %v", err)
+	}
+	err = commandLine.AllowlistAdd(context.Background(), "person-1")
+	if err == nil || !strings.Contains(err.Error(), "stand-in failure") {
+		test.Fatalf("a failure with no private words does not quote it: %v", err)
+	}
+}
+
+// TestFollowEventsDecodesEachLineAndRestarts follows the stand-in's inbox,
+// a bad line after its first event: the bad line ends it, reported
+// without quoting it, and it is started again, giving the first event
+// again rather than skipping the line, every command stopped and waited
+// for; then decodes a capability's result; then follows one that ends
+// after its events, and checks it is started again and gives them again,
+// as `inbox --follow` does after the done position.
+func TestFollowEventsDecodesEachLineAndRestarts(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
+	var events string = filepath.Join(test.TempDir(), "events")
+	var err error = os.WriteFile(events, []byte(`{"id":3,"type":"contact_removed","contact":"p"}
+not json
+{"id":4,"type":"capability_result","request":"r-1","output":{"memory":"m"}}
+`), 0o600)
+	if err != nil {
+		test.Fatal(err)
+	}
+	test.Setenv("STAND_IN_EVENTS", events)
+	var followContext context.Context
+	var cancel context.CancelFunc
+	followContext, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var received []InboxEvent
+	var problems []error
+	var handle func(InboxEvent) = func(event InboxEvent) {
+		received = append(received, event)
+		if len(received) == 2 {
+			cancel()
+		}
+	}
+	var report func(error) = func(problem error) {
+		problems = append(problems, problem)
+	}
+	commandLine.restartDelay = time.Millisecond
+	commandLine.FollowEvents(followContext, handle, report)
+	if len(received) != 2 || received[0].Contact != "p" || received[1].Identifier != 3 {
+		test.Fatalf("the bad line skipped, or not read again from the start: %+v", received)
+	}
+	if len(problems) == 0 || strings.Contains(problems[0].Error(), "not json") {
+		test.Fatalf("problems %v", problems)
+	}
+	everyInboxEnded(test, 2)
+	if err = os.WriteFile(events, []byte(`{"id":4,"type":"capability_result","request":"r-1","output":{"memory":"m"}}`+"\n"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	followContext, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	received = nil
+	var handleOne func(InboxEvent) = func(event InboxEvent) {
+		received = append(received, event)
+		cancel()
+	}
+	commandLine.FollowEvents(followContext, handleOne, report)
+	if len(received) != 1 || received[0].Request != "r-1" || string(received[0].Output) != `{"memory":"m"}` {
+		test.Fatalf("events %+v", received)
+	}
+
+	test.Setenv("STAND_IN_INBOX_ENDS", "1")
+	var restartContext context.Context
+	var stopRestarting context.CancelFunc
+	restartContext, stopRestarting = context.WithTimeout(context.Background(), 10*time.Second)
+	defer stopRestarting()
+	var again []InboxEvent
+	var ended []error
+	var handleAgain func(InboxEvent) = func(event InboxEvent) {
+		again = append(again, event)
+		if len(again) == 4 {
+			stopRestarting()
+		}
+	}
+	var reportEnded func(error) = func(problem error) {
+		ended = append(ended, problem)
+	}
+	commandLine.restartDelay = time.Millisecond
+	commandLine.FollowEvents(restartContext, handleAgain, reportEnded)
+	if len(again) != 4 || again[2].Identifier != 4 {
+		test.Fatalf("not given again after a restart: %+v", again)
+	}
+	if strings.Count(recorded(test, "arguments"), "inbox --follow") < 3 {
+		test.Errorf("inbox --follow was not started again:\n%s", recorded(test, "arguments"))
+	}
+}
+
+// TestTheChatIsReadFromTheHistoryWithThePersonAlone reads a chat of a
+// text, a question with a label and a labelled option, an answer and a
+// call: each message, its options' labels, and the history asked of that
+// person's chat alone; then a line that is no message, refused without
+// quoting it.
+func TestTheChatIsReadFromTheHistoryWithThePersonAlone(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
+	var folder string = test.TempDir()
+	test.Setenv("STAND_IN_HISTORY", folder)
+	var chat string = `{"from":"person-1","type":"text","text":"hello","at":1}
+{"from":"guide","type":"question","text":"Which?","options":["Mac",{"label":"iPhone","explanation":"the phone"}]}
+{"from":"person-1","type":"answer","picked":["iPhone"],"question_text":"Which?"}
+
+{"from":"person-1","type":"capability_call","capability":"inspect_open"}
+`
+	var err error
+	if err = os.WriteFile(filepath.Join(folder, "person-1"), []byte(chat), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	var messages []HistoryMessage
+	if messages, err = commandLine.Latest(context.Background(), "person-1", 40); err != nil {
+		test.Fatal(err)
+	}
+	if len(messages) != 4 || messages[0].Text != "hello" || messages[0].From != "person-1" || messages[1].Type != MessageQuestion || strings.Join(messages[1].OptionLabels(), "|") != "Mac|iPhone" || strings.Join(messages[2].Picked, "|") != "iPhone" || messages[3].Type != "capability_call" {
+		test.Fatalf("messages %+v", messages)
+	}
+	if recorded(test, "arguments") != "history person-1 --type text,question,answer --last 40 --max-tokens 1099511627776 --profile guide\n" {
+		test.Errorf("arguments %q", recorded(test, "arguments"))
+	}
+	if err = os.WriteFile(filepath.Join(folder, "person-1"), []byte("private words\n"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	if _, err = commandLine.Latest(context.Background(), "person-1", 40); err == nil || strings.Contains(err.Error(), "private words") {
+		test.Errorf("a line that is no message: %v", err)
+	}
+}
+
+// TestTheLatestAreReadWithNoBudgetAndNoLineLimit reads the latest messages
+// with no budget to speak of, one longer than any line limit among them.
+func TestTheLatestAreReadWithNoBudgetAndNoLineLimit(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
+	var folder string = test.TempDir()
+	test.Setenv("STAND_IN_HISTORY", folder)
+	var chat string = `{"hash":"m1","type":"text","text":"` + strings.Repeat("x", 17<<20) + `"}` + "\n" + `{"hash":"m2","type":"question","text":"hi","json":{"a":1}}` + "\n\n"
+	var err error
+	if err = os.WriteFile(filepath.Join(folder, "person-1"), []byte(chat), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	var latest []HistoryMessage
+	if latest, err = commandLine.Latest(context.Background(), "person-1", 3); err != nil || len(latest) != 2 || latest[0].Hash != "m1" || latest[1].Hash != "m2" {
+		test.Fatalf("latest %d, %v", len(latest), err)
+	}
+	if !strings.HasPrefix(recorded(test, "arguments"), "history person-1 --type text,question,answer --last 3 --max-tokens 1099511627776 --profile guide\n") {
+		test.Errorf("arguments %q", recorded(test, "arguments"))
+	}
+	if err = os.WriteFile(filepath.Join(folder, "person-1"), []byte("private words\n"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	if _, err = commandLine.Latest(context.Background(), "person-1", 3); err == nil || strings.Contains(err.Error(), "private words") {
+		test.Errorf("a line that is no message: %v", err)
+	}
+}
+
+// TestAPersonIsTakenOffTheAllowlist adds two people and takes one off.
+func TestAPersonIsTakenOffTheAllowlist(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
+	var callContext context.Context = context.Background()
+	var err error
+	if err = errors.Join(commandLine.AllowlistAdd(callContext, "person-1"), commandLine.AllowlistAdd(callContext, "person-2"), commandLine.AllowlistRemove(callContext, "person-1")); err != nil {
+		test.Fatal(err)
+	}
+	if recorded(test, "allowlist") != "person-2\n" {
+		test.Errorf("allowlist %q", recorded(test, "allowlist"))
+	}
+	if !strings.HasSuffix(recorded(test, "arguments"), "allowlist remove person-1 --profile guide\n") {
+		test.Errorf("arguments %q", recorded(test, "arguments"))
+	}
+}
+
+// TestTheLatestRecordIsReadAndANewOneSentHidden reads the Guide's newest
+// trace in a chat, none, then one, and sends a hidden trace, its words on
+// standard input.
+func TestTheLatestRecordIsReadAndANewOneSentHidden(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
+	var folder string = test.TempDir()
+	test.Setenv("STAND_IN_HISTORY", folder)
+	var record HistoryMessage
+	var found bool
+	var err error
+	if _, found, err = commandLine.LatestTraceFrom(context.Background(), "person-1", "guide-account"); err != nil || found {
+		test.Fatalf("found %v, %v", found, err)
+	}
+	if err = os.WriteFile(filepath.Join(folder, "person-1.trace"), []byte(`{"hash":"r1","from":"guide-account","type":"trace","text":"the notes"}`+"\n"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	if record, found, err = commandLine.LatestTraceFrom(context.Background(), "person-1", "guide-account"); err != nil || !found || record.Hash != "r1" || record.Text != "the notes" {
+		test.Fatalf("record %+v, %v, %v", record, found, err)
+	}
+	var others []string = []string{`{"hash":"r2","from":"person-1","type":"trace","text":"planted"}`, `{"hash":"r3","from":"guide-account","type":"text","text":"not a trace"}`, `{"hash":"r4","from":"guide-account","type":"trace","text":"","deleted":true}`}
+	var other string
+	for _, other = range others {
+		if err = os.WriteFile(filepath.Join(folder, "person-1.trace"), []byte(other+"\n"), 0o600); err != nil {
+			test.Fatal(err)
+		}
+		if _, found, err = commandLine.LatestTraceFrom(context.Background(), "person-1", "guide-account"); err != nil || found {
+			test.Errorf("%s read as the record: %v", other, err)
+		}
+	}
+	if err = commandLine.SendHiddenTrace(context.Background(), "person-1", "private notes"); err != nil {
+		test.Fatal(err)
+	}
+	var arguments string = recorded(test, "arguments")
+	var wanted string = strings.Repeat("history person-1 --type trace --from guide-account --last 1 --max-tokens 1099511627776 --profile guide\n", 2+len(others)) +
+		"send person-1 --trace - --hidden --profile guide\n"
+	if arguments != wanted {
+		test.Errorf("arguments:\n%s\nwanted:\n%s", arguments, wanted)
+	}
+	if recorded(test, "input") != "private notes--\n" {
+		test.Errorf("input %q", recorded(test, "input"))
+	}
+}
+
+// everyInboxEnded checks each `inbox --follow` the stand-in started has
+// ended and been waited for: a process still running, or ended but never
+// waited for, still answers a signal. least is the fewest it started.
+func everyInboxEnded(test *testing.T, least int) {
+	var started []string = strings.Fields(recorded(test, "inbox-processes"))
+	if len(started) < least {
+		test.Fatalf("inbox --follow started %d times", len(started))
+	}
+	var each string
+	for _, each = range started {
+		var process int
+		var err error
+		if process, err = strconv.Atoi(each); err != nil {
+			test.Fatal(err)
+		}
+		if syscall.Kill(process, 0) == nil {
+			test.Errorf("inbox --follow %d is left running, or never waited for", process)
+		}
+	}
+}
+
+// TestALineTooLongToReadIsPassedOverNamingItsNumberAndAuthor follows an
+// inbox whose second line is past largestLine: it is given as an
+// EventOversized naming its ID and author, nothing reported, and the
+// event after it given too.
+func TestALineTooLongToReadIsPassedOverNamingItsNumberAndAuthor(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
+	var events string = filepath.Join(test.TempDir(), "events")
+	var author string = strings.Repeat("ab", 20)
+	var long string = `{"conversation":"` + author + `","from":"` + author + `","id":4,"text":"` + strings.Repeat("x", largestLine) + `","type":"message"}`
+	var err error = os.WriteFile(events, []byte(`{"id":3,"type":"contact_removed","contact":"p"}
+`+long+`
+{"id":5,"type":"contact_removed","contact":"q"}
+`), 0o600)
+	if err != nil {
+		test.Fatal(err)
+	}
+	test.Setenv("STAND_IN_EVENTS", events)
+	var followContext context.Context
+	var cancel context.CancelFunc
+	followContext, cancel = context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var received []InboxEvent
+	var handle func(InboxEvent) = func(event InboxEvent) {
+		received = append(received, event)
+		if event.Identifier == 5 {
+			cancel()
+		}
+	}
+	var problems []error
+	var report func(error) = func(problem error) {
+		problems = append(problems, problem)
+	}
+	commandLine.restartDelay = time.Millisecond
+	commandLine.FollowEvents(followContext, handle, report)
+	if len(received) < 3 || received[0].Identifier != 3 || received[1].Identifier != 4 || received[2].Identifier != 5 {
+		test.Fatalf("received %+v", received)
+	}
+	if received[1].Type != EventOversized || received[1].From != author || received[1].Text != "" {
+		test.Fatalf("the long line was given as %+v", received[1])
+	}
+	if received[2].Type != EventContactRemoved || received[2].Contact != "q" {
+		test.Fatalf("the line after the long one was given as %+v", received[2])
+	}
+	if len(problems) != 0 {
+		test.Fatalf("problems %v", problems)
+	}
+	everyInboxEnded(test, 1)
+}
+
+// TestALineTooLongNamingNoNumberStopsTheInbox follows an inbox whose line
+// past largestLine names no ID of its own, only one inside its content:
+// nothing could mark it done, so the command is stopped and waited for,
+// the line reported each time it is met, and the event after it never
+// given.
+func TestALineTooLongNamingNoNumberStopsTheInbox(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
+	var events string = filepath.Join(test.TempDir(), "events")
+	var long string = `{"content":{"id":4},"text":"` + strings.Repeat("x", largestLine) + `"}`
+	var err error = os.WriteFile(events, []byte(`{"id":3,"type":"contact_removed","contact":"p"}
+`+long+`
+{"id":5,"type":"contact_removed","contact":"q"}
+`), 0o600)
+	if err != nil {
+		test.Fatal(err)
+	}
+	test.Setenv("STAND_IN_EVENTS", events)
+	var followContext context.Context
+	var cancel context.CancelFunc
+	followContext, cancel = context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var received []int64
+	var handle func(InboxEvent) = func(event InboxEvent) {
+		received = append(received, event.Identifier)
+	}
+	var problems []error
+	var report func(error) = func(problem error) {
+		problems = append(problems, problem)
+		if len(problems) == 2 {
+			cancel()
+		}
+	}
+	commandLine.restartDelay = time.Millisecond
+	commandLine.FollowEvents(followContext, handle, report)
+	if len(problems) != 2 || !strings.Contains(problems[0].Error(), "ID not found") {
+		test.Fatalf("problems %v", problems)
+	}
+	var each int64
+	for _, each = range received {
+		if each != 3 {
+			test.Fatalf("a line past the long one was given: %v", received)
+		}
+	}
+	everyInboxEnded(test, 2)
+}

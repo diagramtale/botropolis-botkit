@@ -1,0 +1,446 @@
+# botkit design: an SDK for third-party Botropolis bots
+
+What botkit is for, its decisions, its design and its acceptance
+criteria. Its parts and how they talk: [`architecture.md`](architecture.md);
+using it: the root [`README.md`](../README.md).
+
+Decisions below are the requester's, quoted where they were given in
+their own words. The design under **Approved design** is the
+requester's; what is under **Open** is not yet settled.
+
+The requester's ask: *"analyse onboarding bot repo and refactor it. It
+needs to access freechat repo as well"*, for third-party bot providers.
+
+---
+
+## Why
+
+The onboarding bot does two things (the requester, 2026-12-03):
+
+1. *"How to receive messages from the Botropolis account"*: the same for
+   every bot provider.
+2. *"How to process the messages"*: *"the specific part for every bot
+   provider: how they define their own domain logic."*
+
+Every provider faces the same scaling problem: *"They have one contact
+account, which will hold many users, but they need to isolate each
+user's request and sessions"*. *"As a bot provider, they don't need to
+worry about how to isolate accounts and how to receive messages. … all
+they need is to receive the message from a user by their account ID,
+and they can associate it with this user's data in an isolated session
+and process it."*
+
+## Decided
+
+All by the requester, 2026-12-03, unless dated otherwise.
+
+- **The template is a Go library (SDK).** Picked *"A Go library (SDK)"*
+  over an HTTP runtime calling the provider's webhook.
+- **It lives in a repository of its own,
+  `github.com/diagramtale/botropolis-botkit`.** Picked *"A new
+  repository of its own"*, then the name *"botkit"*; the
+  requester created the repository as
+  `https://github.com/diagramtale/botropolis-botkit.git` on 2026-12-03, so
+  that is its module path, and the SDK is still called botkit. The
+  onboarding bot becomes its first user.
+- **What botkit is: four generic parts, nothing provider-specific.**
+  *"botkit doesn't provide anything for signup. Signup is just an example
+  what extra thing a bot provider could need. it could be sign-up, could
+  be survey, could be anything. Any of those special requirements and
+  functions are provider specific which can't and shouldn't be
+  generalised by botkit. Botkit should focus on the generic workflow for
+  bot gating, provisioning, account isolation and termination."* Earlier
+  the same day: *"message isolation by account (one botropolis account
+  can't access the messages for other botropolis accounts)"*.
+- **The provider's own pages, from a URL and a first page.** *"all we need
+  to provide to the bot provider is the URL and the first page. Then the
+  rest is decided by the bot provider themselves. They decide how to
+  redirect from the first page and how many pages they need … Once the
+  user passes their gating by the bot provider, they call the SDK to say
+  the gate passed, and then the SDK can continue the rest. For example,
+  it can setup the bot profile, start listening, add a user as a
+  contact, and receive a message"*. Where the pages hand over to botkit
+  is superseded by the next decision: botkit, not the pages, admits.
+- **Gating, as the requester drew it.** The requester redrew the drawing's
+  Gating frame (2026-12-03): the provider's pages gather its own
+  information while the app fetches botkit's challenge; the app signs
+  the proof and the gathered information as one answer; botkit checks it,
+  and the person passes only if botkit's gating and the gathered
+  information are both valid, or goes back to the pages. *"for the
+  onboarding bot, "Provider specific information gathering" is the 3
+  questions guide harness collecting. for onboarding case, gating will
+  only pass if the proof/challenge is valid and onboarding bot provider's
+  3 questions are valid."* Offered that reading, with the provider's
+  check as a `Validate` hook and botkit admitting on a pass, the
+  requester answered *"update and clean up the architecture diagram based
+  on your understanding."*
+- **The experience: app-opened pages, no friction.** *"We need to make it
+  smooth, idiot-proof, and extremely simple for the user … They just
+  don't feel the friction, and everything just magically happens. After
+  they pass the gating, sign-up etc, they start talking with the bot."*
+  Offered the journey under §The person's journey, picked *"Yes,
+  app-opened pages"*: the freechat gate change is in this task.
+- **No invitation link in this version.** *"We don't need to worry about
+  the invitation link in this version. It's for the future."*
+- **Removal is generic, and the provider is told.** *"Whenever the user
+  removed the bot from their contacts list, the bot SDK should trigger a
+  contact removal from this bot contact to remove the user from the bot
+  contact. The SDK should send an event or trigger a registry to the bot
+  provider to delete the user's account."*
+- **botkit wraps the `botropolis` CLI.** Picked *"The botropolis CLI,
+  behind an interface"*: *"botkit is a wrapper on top of the botropolis cli
+  to encapsulate it and expose public interfaces which can be used by all
+  3rd party bot providers"*. The CLI calls sit in botkit's `internal/`
+  package, which a provider's code cannot import; providers use only
+  botkit's public API.
+
+- **The app's screen for the page step.** Drawn in freechat's
+  `docs/ui-designs/human-gate.html` §7, The provider's own pages (the
+  requester picked that page, 2026-12-04, *"freechat's human-gate.html"*).
+  At the requester's ask (2026-12-04) the gate's Continue became a round
+  send button with a paper-plane icon, as in Slack and Discord, the same
+  everywhere in the app something typed is sent; and the little bot, on
+  a pass, flies to its 1:1 chat's row in the chat list. Approved by the
+  requester, 2026-12-04, *"Approve the screen"*.
+
+- **The bot provider data cache: `Data` carried by the app, sealed.**
+  Between botkit's pass and the person's app adding the bot, the chat
+  where `Data()` lives does not exist yet, so a restart of the bot then
+  would lose it. Offered keeping it in the app with a time limit, the
+  person's memory capability, or dropping the restart case, the requester
+  answered (2026-12-04): *"let's do it in the app, sealed. Let's add this
+  as a proper feature called bot provider data cache. we need a setting
+  page to allow the user to list all of those data caches from different
+  providers. the user can delete one specific cache or clear all of them
+  with one button click"*. What was offered: botkit seals `Data` with its
+  seal key, bound to the person's account with an expiry, into the pass;
+  the app keeps it hidden and, right after adding the bot, sends it to
+  the bot as a hidden message; botkit checks the seal, the account and
+  the expiry, and keeps it in the chat as its hidden trace. Then, at the
+  requester's ask (2026-12-04): *"Also we need to add a size limit cap to
+  the data cache so that no one can store huge amount of data
+  maliciously. a new page in freechat for it"*. Its screens and rules are
+  freechat's `docs/ui-designs/provider-data-cache.html`, approved by the
+  requester (2026-12-04, *"Approve the screens"*): Settings › Provider
+  data; at most 8 KB a cache, 64 KB and 16 caches together, the oldest
+  deleted first; deleted once handed to the bot, or after 1 hour, the
+  seal's expiry.
+- **One instance per bot, its state in memory.** The repository's rule
+  (`AGENTS.md`, *Scalable and fault tolerant*) keeps state that
+  correctness depends on in shared storage. Asked whether botkit may run
+  one instance per bot, as a bot is one Botropolis profile with one
+  `listen`, keeping its limits, the people let in and not yet arrived,
+  removals in progress and loaded sessions in memory (a restart resets
+  the limits; a person's data is in their chat or their app's cache, and
+  a removal is read again from the inbox), the requester picked *"Yes,
+  one instance per bot, state in memory"* (2026-12-04), the rule
+  excepted for botkit.
+
+## Approved design
+
+Its flow is drawn at
+<https://diagramtale.com/#d=3cf53eb2-a331-493d-93d5-3681ac5d7bd8>, and its
+parts are in [`architecture.md`](architecture.md).
+
+### The person's journey
+
+1. They tap the provider's gate link anywhere (a site, an ad, a message);
+   it opens the Botropolis app, which opens the provider's pages.
+2. While the pages gather the provider's own information (a sign-up, a
+   survey, questions: for the onboarding bot, the Guide's three
+   questions), the app quietly fetches botkit's sealed challenge.
+3. The app solves the proof of work and App Attest, and signs the
+   account, the proof and the gathered information as one answer.
+4. botkit checks it, an answer whose gathered information is missing
+   or not a JSON object refused, as `gate check` does not require it;
+   the provider's `Validate` judges the gathered information. Both
+   valid: botkit admits the person, and the app adds the bot by itself
+   and opens its chat, where the bot's first message is waiting. Either
+   not: back to the pages.
+
+A provider with no pages has nothing gathered and no `Validate`: one tap,
+the proof, and the chat opens.
+
+### The four parts
+
+#### 1. Gating
+
+What it is: keeping scripts out and letting in only those the provider
+wants, once (freechat `docs/human-gate-design.md`, *"it should only
+gate once"*), the provider's information bound to the account by the
+account's own signature.
+
+- botkit's part, always on, for every provider: the gate address the app
+  calls; the sealed challenge; checking the signed answer with `gate
+  check` (the account's signature, proof of work, App Attest, single use,
+  expiry); the limits (people let in an hour, challenges a minute). A
+  provider writes no code for it.
+- The provider's part, optional: its pages, at the `Pages` URL it
+  configures, gather whatever it needs and hand it to the app to sign
+  (freechat's page step, below); botkit never reads or shapes it. Its
+  `Validate(ctx, account, gathered)` hook judges it, and returns whether
+  to let the person in and the `data` to keep beside them.
+- **Both valid, or back to the pages.** botkit asks `Validate` only once
+  its own check passed, so the provider never judges a script's answer.
+  A refusal tells the app to go back to the pages, never saying why, as
+  every refusal of the human gate does.
+- No pages configured: nothing gathered, no `Validate`; botkit's check
+  alone decides.
+
+#### 2. Provisioning
+
+What it is: everything between "both valid" and the first message.
+
+- botkit admits the person: it puts them on the bot's allowlist, so their
+  app adds the bot with no request to accept, and answers the app with
+  the pass that tells it to open the chat. The `data` `Validate` returned
+  (the provider's own user ID, say) is given back on every session as
+  `Data()`. The provider keys its own records by the account ID
+  `Validate` was given, the one `Removed` names.
+- `kit.Run(ctx)`: makes or finds the bot's account and profile, and keeps
+  it online (`listen`). A `listen` or `inbox --follow` that ends is
+  started again after 5 seconds, each end logged at Error to
+  `Config.Log`, botkit's one way to tell the provider of a failure it
+  recovers from itself. Approved by the requester (2026-12-04):
+  *"Approve the 5-second restart"*.
+- Once the person's app has added the bot, botkit makes their session and
+  calls `Admitted`, where the provider greets them.
+
+#### 3. Account isolation
+
+What it is: each person's messages handed to the provider in a session
+of their own, which no other account can reach (the requester: *"one
+botropolis account can't access the messages for other botropolis
+accounts"*).
+
+- `kit.Run` follows the bot's inbox and moves the done position past an
+  event only once it, and every one before it, is handled, so a restart
+  replays what was not.
+- The provider implements a `Handler`:
+
+```go
+type Handler interface {
+    // Validate: judge what the provider's pages gathered, signed by the account;
+    // pass and data to keep, or not. Called only after botkit's own check passed.
+    Validate(ctx context.Context, account string, gathered json.RawMessage) (Verdict, error)
+    // Admitted: the person added the bot after they were let in; greet them.
+    Admitted(ctx context.Context, session *Session) error
+    // Messages: what they wrote; what arrived while their last call ran comes together.
+    Messages(ctx context.Context, session *Session, messages []Message) error
+    // Removed: see Termination. An error has it called again.
+    Removed(ctx context.Context, account string) error
+}
+```
+
+- A `Session` acts for one person only: `Account()`, `Data()`, `Send`,
+  `Ask` (a question message), `History` (their chat with the bot),
+  `CallCapability` (on their app).
+- Bounded: at most `MostLoaded` sessions loaded at once, a quiet one
+  unloaded, losing nothing; a person past the cap or writing too fast is
+  told so, in words the provider can change.
+- Every failure told: a handler's error is logged with the account ID and
+  told to the person in plain words; nothing they wrote is logged.
+- One session per account ID; its events are handled one at a time, in
+  order; different people's run side by side.
+- The API gives the provider no way across: a `Session` is made by botkit
+  for one account, its `History` reads only the direct chat with that
+  account, its `Send`, `Ask` and `CallCapability` go only to that
+  account, and there is no call taking another account ID. The
+  `botropolis` client, which could, is internal to botkit.
+- Direct chats only: botkit ignores group messages, where accounts'
+  messages are mixed (groups: a later version).
+- Nothing on disk of botkit's own: `Data()` is kept in the person's chat
+  as a hidden trace, so it survives a restart and goes when the chat
+  goes. Until the chat exists, the app carries it, sealed: the bot
+  provider data cache (§Decided). A write or read of that trace that
+  fails is tried again, after a growing wait, before the `Handler` is
+  called; never is the `Handler` called with the data missing.
+- No event is lost: the done position moves past an event only once it
+  is handled (a failed move tried again), and an inbox line botkit
+  cannot read ends `inbox --follow`, which starts again after the done
+  position, rather than being skipped. An event past 16 MiB (a person
+  can send one, as Botropolis takes messages up to 64 MB) is the one
+  exception, so it cannot hold the inbox: botkit reads it through,
+  keeping none of it but its own top-level event number and author,
+  never those a sender writes inside its content, logs an Error naming
+  the person's account and the event, and moves the done position past
+  it; only that event is lost, and the `Handler` never hears of it. One
+  that names no event number of its own, or names its number or its
+  author twice, ends `inbox --follow` as an unreadable line does.
+  Decided by the requester (2026-12-04): *"Skip the unreadable line"*.
+- Tested: two people writing at once, each session sees only its own
+  messages and history, and model output naming another account cannot
+  send to it.
+
+#### 4. Termination
+
+What it is: one path for every provider, started by the person removing
+the bot or by the provider calling `kit.Remove(ctx, account)`.
+
+1. botkit stops the person's session and drops its queue and counts.
+2. It removes the person from the bot's contacts and allowlist, so coming
+   back means the gate again. Botropolis removes contacts mutually
+   (freechat `docs/device-sync-design.md`), so after the person's removal
+   the bot's side may be gone already: botkit removes what is left, a
+   failed removal tried again with a growing wait. The chat, and `Data()`
+   with it, is deleted by Botropolis with the contact.
+3. It calls `Removed(account)`, the provider's hook for deleting its own
+   account for the person, found by the account ID it was given at
+   `Validate` (the chat, and `Data()` in it, may be gone already). An error,
+   or a crash before it returns, has it called again, after a restart
+   too: the done position moves past the removal only once `Removed`
+   returns nil. The provider makes its deletion safe to repeat.
+
+### The three repositories
+
+| Repository | What it holds |
+|------------|---------------|
+| `diagramtale/botropolis-botkit` | gating, provisioning, account isolation and termination, a provider's API, an example bot |
+| `diagramtale/freechat` | the gate's page step: the app opening the provider's pages in the gate flow, signing what they gathered with the proof, and finishing on the pass or going back to the pages |
+| `diagramtale/onboarding-bot` | its domain only (the Guide's model, prompts, tour, its welcome questions as its gating pages), on botkit |
+
+What moves from onboarding-bot into botkit:
+
+| In onboarding-bot | In botkit |
+|-------------------|-----------|
+| `internal/botropolis` | its internal Botropolis client, the Guide-only parts left behind |
+| `internal/bot` | provisioning, isolation and termination: routes events to the `Handler` |
+| `internal/harness` | isolation: sessions of `Event`s, not of `turn.TurnHappening` |
+| `internal/limits` | gating's and isolation's limits |
+| `internal/gate`'s HTTPS and `gate check` plumbing | gating; its questions stay in onboarding-bot |
+| `cmd/onboarding-bot`'s account making and keeping online | `kit.Run` |
+
+What stays in onboarding-bot: `model`, `prompts`, `openrouter`,
+`agentloop`, `turn`, `tour`, `welcome`, and a `Handler` joining them to
+botkit. Two couplings are cut: `bot` and `harness` import
+`turn.TurnHappening`, and `gate` calls `welcome` directly.
+
+### botkit's API, as a provider writes it
+
+```go
+kit, err := botkit.New(botkit.Config{
+    Profile:  "my-bot",                     // the bot's Botropolis profile
+    CLI:      "/usr/local/bin/botropolis",
+    Password: password,                     // opens the profile's keys
+    Gate:     "https://example.com/gate",   // where GateHandler is served
+    SealKey:  sealKey,                      // 64 hex digits, from the environment
+    Pages:    "https://example.com/start",  // "" for no pages of its own
+    Sessions: botkit.SessionConfig{MostLoaded: 500, QuietAfter: 10 * time.Minute},
+    Limits:   botkit.LimitConfig{MessagesPerMinute: 20, AdmissionsPerHour: 200},
+}, myHandler)
+
+// GateHandler serves /challenge and /answer relative to where it is
+// mounted: under Config.Gate, its prefix stripped
+http.Handle("/gate/", http.StripPrefix("/gate", kit.GateHandler()))
+go kit.Run(ctx)
+
+// When the provider closes a person's account itself:
+err = kit.Remove(ctx, account)
+```
+
+The `Password` and `Gate` fields, mounting `GateHandler` with
+`http.StripPrefix`, and `Remove`'s contract below: approved by the
+requester (2026-12-04, *"Approve these API changes"*).
+
+`Profile`, `CLI`, `Password`, `Gate` and `SealKey` are required; the
+rest take their defaults when left out. `Remove` returns nil once the
+person is removed and `Removed` has returned nil, or once botkit finds
+them let in again during the removal, when they are left in and
+`Removed` is not called. It returns `ctx`'s error when `ctx` ends first,
+as when the provider's process stops, and the provider calls it again,
+as `Removed` is safe to repeat: a contact already gone counts as
+removed. The API has no other call taking an account ID.
+
+### The gate's page step (freechat)
+
+The human gate without pages asks free-text questions in the app's own
+screens, the provider's context carried sealed in the challenge. The
+page step puts the provider's pages in their place:
+
+1. The app opens the gate link and fetches the challenge from the gate
+   address. botkit's challenge carries the `Pages` URL, or none.
+2. With pages, the app opens them full screen inside the gate flow and,
+   meanwhile, solves the work. The pages talk to the provider's own
+   server as they like; when they are done, they hand the app what they
+   gathered (a JSON object, at most 8 KiB, the gate's context limit).
+3. The app signs the account, the proof and the gathered information as
+   one answer and sends it to the gate address.
+4. botkit checks it, then calls `Validate`. Both valid: the pass,
+   `{"passed": true, "bot", ...}`, and the app adds the bot and opens its
+   chat. Not: the app goes back to the pages, with a fresh challenge.
+
+Its exact protocol (how the pages hand the app what they gathered, and
+are told to start again), and the app's screen (the pages in the gate
+flow, loading, failure, cancel), are designed in freechat beside
+`human-gate-design.md`, the screen drawn in freechat's `docs/ui-designs/`
+and approved before it is built.
+
+### The onboarding bot, on botkit
+
+Its experience stays as it is. Its pages are its three questions, moved
+from the app's native question screens: the Guide's harness asks them,
+the pages hand the app the conversation, and its `Validate` has its
+welcome model judge it, returning what the welcome learned as
+`data`; its `Admitted` greets the person with it.
+
+## Acceptance criteria
+
+1. botkit is a Go module at `github.com/diagramtale/botropolis-botkit`
+   with the API above, each exported item with a docstring, and an
+   example echo bot in its repository; it has nothing provider-specific
+   (no sign-up, survey or question of its own).
+2. Gating: a test shows the gate refusing a missing, forged, reused or
+   expired signed answer, or one whose gathered information was changed
+   after signing, and enforcing its limits, never calling `Validate` for
+   such an answer; a valid answer passing only when `Validate` passes it,
+   a refusal sending the app back to the pages; and, with no pages, the
+   person let in on botkit's check alone.
+3. Provisioning: a test shows a person let in put on the allowlist and
+   the pass returned, and `Admitted` called with a session whose `Data()`
+   is what `Validate` returned, also across a restart between the two,
+   carried by the bot provider data cache: a cache whose seal, account or
+   expiry does not hold is refused.
+4. Account isolation: a test with two people writing at once shows each
+   person's messages reach only their own session, once, in order, those
+   waiting together, side by side across people; each session reads and
+   sends only its own account's chat, and the `Session` API takes no
+   other account; group messages are ignored; a restart replays only
+   events past the done position; the session cap, a quiet session
+   unloaded, and a person writing too fast told.
+5. Termination: a test shows the person removing the bot, and `Remove`,
+   each stop the session, drop its queue and counts, remove the contact
+   and the allowlist entry (retried on failure), and call `Removed` with
+   the account; an error from `Removed`, or a restart before
+   it returns, has it called again.
+6. freechat: the app opens a challenge's pages in the gate flow, signs
+   what they gathered with the proof as one answer, adds the bot and
+   opens its chat on the pass, and goes back to the pages on a refusal;
+   with no pages, it answers straight away; covered by tests in
+   the app and the CLI (`gate challenge`, `gate check`, `gate answer`
+   carrying the gathered information), its screen approved before it is
+   built.
+7. onboarding-bot imports botkit and no longer has `internal/bot`,
+   `internal/harness`, `internal/limits` or the generic half of
+   `internal/gate`; `make check` passes, `structure_test.go` included.
+8. The onboarding bot's experience is unchanged but for its questions
+   being its own pages: greeting with what the welcome learned, the tour,
+   forgetting on removal.
+9. freechat: one send button, round, accent, with a paper-plane icon
+   (human-gate.html, Screens and parts, *Send button*), everywhere in the
+   app something typed is sent: the gate's question card in place of
+   Continue, the chat box, and every other box that sends typed text;
+   covered by tests in the app; on a pass the little bot flies to its
+   1:1 chat's row in the chat list.
+10. freechat: the bot provider data cache (`provider-data-cache.html`).
+    The app keeps a pass's sealed `Data` hidden, one per bot, and sends it
+    to the bot as a hidden message right after adding it, then deletes
+    it; one not handed over within 1 hour is deleted; at most 8 KB a
+    cache (a larger one not kept, the person still let in), 64 KB and 16
+    caches together, the oldest deleted first; Settings › Provider data
+    lists every cache (bot, provider, size, when it is deleted), deletes
+    one, and clears all, each after a confirmation; removing the bot
+    deletes its cache; covered by tests in the app and the CLI.
+
+## Open
+
+None.
