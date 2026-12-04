@@ -232,8 +232,6 @@ type Kit struct {
 	// handlers are the handlers by event type, from Config.Events and
 	// Kit.Handle.
 	handlers map[string]EventHandler
-	// lanesOf are each person's loaded lanes' keys.
-	lanesOf  map[string]map[string]bool
 	retrying sync.WaitGroup
 	// changes keep one person's admission and removal from interleaving.
 	changes [stripes]sync.Mutex
@@ -293,7 +291,6 @@ func newKit(config Config, handler Handler, bot botAccount, gateFor func(key str
 	kit.sessions = session.New(kit.base, kit.runBatch, config.Sessions.MostLoaded, config.Sessions.QuietAfter)
 	kit.lanes = session.New(kit.base, kit.runLane, config.Sessions.MostLoaded, config.Sessions.QuietAfter)
 	kit.handlers = map[string]EventHandler{}
-	kit.lanesOf = map[string]map[string]bool{}
 	var eventType string
 	var eventHandler EventHandler
 	for eventType, eventHandler = range config.Events {
@@ -482,7 +479,7 @@ func (kit *Kit) unloadQuiet(callContext context.Context) {
 		case <-ticker.C:
 		}
 		kit.forgetData(kit.sessions.UnloadQuiet())
-		kit.unloadQuietLanes()
+		kit.lanes.UnloadQuiet()
 		kit.dropExpired(time.Now())
 		kit.keys.expire()
 	}

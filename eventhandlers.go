@@ -23,10 +23,6 @@ type Event struct {
 	Type string
 	// From is the person's account ID.
 	From string
-	// Hash names a message, when the event is one.
-	Hash string
-	// Text is a message's text, when the event is one.
-	Text string
 	// Request is the call a capability's result or progress belongs to.
 	Request string
 	// Output is a capability's result.
@@ -56,7 +52,8 @@ var ownedTypes map[string]bool = map[string]bool{
 }
 
 // laneSeparator joins an account and an event type into a lane's key; no
-// account ID nor event type holds it.
+// account ID holds it, so a person's lanes are the keys beginning with
+// their account and it.
 const laneSeparator string = "\x00"
 
 // queuedEvent is one event queued on a person's lane for one type, with
@@ -105,32 +102,29 @@ func (kit *Kit) registered(eventType string) EventHandler {
 
 // toHandler queues each, an event of a registered type from the person
 // in their direct chat, on their lane for its type, beside their
-// Messages; not counted among their messages a minute.
-func (kit *Kit) toHandler(handler EventHandler, each botropolis.InboxEvent, handled func()) {
+// Messages; not counted among their messages a minute. With no room for
+// the lane, they are told the bot is busy, and it is handled, as
+// enqueue does.
+func (kit *Kit) toHandler(callContext context.Context, handler EventHandler, each botropolis.InboxEvent, handled func()) {
 	var key string = each.From + laneSeparator + each.Type
-	kit.lock.Lock()
-	if kit.lanesOf[each.From] == nil {
-		kit.lanesOf[each.From] = map[string]bool{}
-	}
-	kit.lanesOf[each.From][key] = true
-	kit.lock.Unlock()
-	var queued queuedEvent = queuedEvent{handler: handler, event: Event{Type: each.Type, From: each.From, Hash: each.Hash, Text: each.Text, Request: each.Request, Output: each.Output, Failure: each.Failure, Progress: each.Progress}}
+	var queued queuedEvent = queuedEvent{handler: handler, event: Event{Type: each.Type, From: each.From, Request: each.Request, Output: each.Output, Failure: each.Failure, Progress: each.Progress}}
 	if kit.lanes.Enqueue(key, session.Item[queuedEvent]{Event: queued, Handled: handled}) {
 		return
 	}
 	kit.log.Info("no room for a person's events", "account", each.From, "type", each.Type)
+	kit.tell(callContext, each.From, kit.config.Words.Busy)
 	handled()
 }
 
 // runLane runs one batch of a person's events of one type, each on the
 // handler it was queued with, in order, in their Session. Their data is
-// read, or kept, first, as runBatch reads it.
+// what botkit holds, or read from their chat (laneData).
 func (kit *Kit) runLane(callContext context.Context, key string, queued []queuedEvent) {
 	var account string
 	account, _, _ = strings.Cut(key, laneSeparator)
 	var data json.RawMessage
 	var err error
-	if data, err = kit.dataOf(callContext, account, false); err != nil {
+	if data, err = kit.laneData(callContext, account); err != nil {
 		return
 	}
 	kit.lock.Lock()
@@ -148,31 +142,36 @@ func (kit *Kit) runLane(callContext context.Context, key string, queued []queued
 	}
 }
 
-// forgetLanes stops each of the person's lanes, their queued events
-// dropped, as they went.
-func (kit *Kit) forgetLanes(account string) {
+// laneData is the person's data as botkit holds it, or else read from
+// their chat (dataBack), a failed read tried again as dataOf does; never
+// kept, so a lane neither holds data past its session's unloading nor
+// stands in for what Admitted's session waits for after a restart.
+func (kit *Kit) laneData(callContext context.Context, account string) (json.RawMessage, error) {
 	kit.lock.Lock()
-	var keys map[string]bool = kit.lanesOf[account]
-	delete(kit.lanesOf, account)
+	var read known
+	var have bool
+	read, have = kit.data[account]
+	var self string = kit.self
 	kit.lock.Unlock()
-	var key string
-	for key = range keys {
-		kit.lanes.Forget(key)
+	if have {
+		return read.data, nil
 	}
+	var data json.RawMessage
+	var readTrace func(context.Context) error = func(tryContext context.Context) error {
+		var readError error
+		data, readError = dataBack(tryContext, kit.bot, account, self)
+		return readError
+	}
+	var err error
+	if err = kit.untilDone(callContext, account, "reading a person's data", readTrace); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
-// unloadQuietLanes unloads the lanes quiet for the quiet period.
-func (kit *Kit) unloadQuietLanes() {
-	var unloaded []string = kit.lanes.UnloadQuiet()
-	kit.lock.Lock()
-	defer kit.lock.Unlock()
-	var key string
-	for _, key = range unloaded {
-		var account string
-		account, _, _ = strings.Cut(key, laneSeparator)
-		delete(kit.lanesOf[account], key)
-		if len(kit.lanesOf[account]) == 0 {
-			delete(kit.lanesOf, account)
-		}
-	}
+// forgetLanes stops each of the person's lanes, their queued events
+// dropped, as they went: every lane whose key begins with their account,
+// under one hold of the lanes' lock.
+func (kit *Kit) forgetLanes(account string) {
+	kit.lanes.ForgetPrefix(account + laneSeparator)
 }

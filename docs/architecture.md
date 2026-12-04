@@ -20,7 +20,9 @@ app, botkit, the provider's code, Botropolis):
    `Admitted`.
 3. **Account isolation**: a message routed by account ID to that
    person's session, one call at a time, `Messages`, a `Session`
-   reaching only its account, the done position.
+   reaching only its account, the done position. *Later (2026-12-04,
+   event handlers by type): an event of a registered type goes to its
+   handler on the person's lane for that type, beside their session.*
 4. **Termination**: the person removing the bot or `Remove`, the session
    stopped, the contact and allowlist entry removed, `Removed` called
    until it returns nil.
@@ -32,8 +34,10 @@ data cache (`providerdata`) in frame 2.
 
 - **`botkit`, the root package**: the provider's API (`New`, `Run`,
   `GateHandler`, `Remove`, `Handler` with `Validate`, `Admitted`,
-  `Messages` and `Removed`, and `Session`); routing each inbox event by
-  account ID to its person's session.
+  `Messages` and `Removed`, `Session`, and `Config.Events` with
+  `Kit.Handle`, an `EventHandler` per event type); routing each inbox
+  event by account ID to its person's session, or, of a registered type,
+  to its handler on the person's lane for that type.
 - **`gate`**: the gate address's requests, the sealed challenge carrying
   the pages' URL, `gate check`, calling `Validate` once it passed, the
   pass or the way back to the pages.
@@ -41,7 +45,9 @@ data cache (`providerdata`) in frame 2.
   every one before it is handled.
 - **`session`**: one session per account: its queue, one call at a
   time, unloaded when quiet, the most loaded at once, stopped on
-  removal.
+  removal. *Later (2026-12-04, event handlers by type): the same, keyed
+  by account and event type, holds the lanes too, a person's lanes all
+  stopped at once on removal.*
 - **`limits`**: people let in an hour, challenges a minute, each
   person's messages a minute.
 - **`providerdata`**: the bot provider data cache's seal: a person's

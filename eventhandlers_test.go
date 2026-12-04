@@ -225,16 +225,18 @@ func TestAHandlersErrorIsLoggedAndTold(test *testing.T) {
 }
 
 // TestAnEventInAGroupOrTheBotsOwnIsLeft gives a registered type's event
-// in a group, and one from the bot itself: neither reaches the handler
-// nor Messages, and both are done.
+// in a group, one naming no conversation, and one from the bot itself in
+// its own chat, which only the bot's own check stops: none reaches the
+// handler nor Messages, and all are done.
 func TestAnEventInAGroupOrTheBotsOwnIsLeft(test *testing.T) {
 	var bot *account = newAccount()
 	var handler *provider = newProvider()
 	var answered *handled = &handled{}
 	start(test, bot, handler, passing(alice), Config{Events: map[string]EventHandler{MessageCapabilityResult: answered.handle}})
 	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: carol, Conversation: "group-1", Request: "r-group"})
-	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: botAccountIdentifier, Conversation: alice, Request: "r-self"})
-	eventually(test, "both done", func() bool { return bot.donePosition() == 2 })
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: carol, Request: "r-nowhere"})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: botAccountIdentifier, Conversation: botAccountIdentifier, Request: "r-self"})
+	eventually(test, "all done", func() bool { return bot.donePosition() == 3 })
 	if len(answered.requests()) != 0 || len(handler.callsOf("Messages")) != 0 {
 		test.Errorf("handled %v, Messages %+v", answered.requests(), handler.callsOf("Messages"))
 	}
@@ -262,4 +264,117 @@ func TestRemovingTheBotDropsTheQueuedEvents(test *testing.T) {
 		test.Errorf("cut %d, handled %v", cut, answered.requests())
 	}
 	close(answered.hold)
+}
+
+// releasing is an EventHandler that waits, whatever its context, until
+// release is closed, marking started as it begins.
+type releasing struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+// handle waits for release.
+func (waiting releasing) handle(context.Context, *Session, Event) error {
+	waiting.started <- struct{}{}
+	<-waiting.release
+	return nil
+}
+
+// TestRunWaitsForARunningHandler stops Run while alice's handler runs
+// and does not heed its context: Run returns only once it has.
+func TestRunWaitsForARunningHandler(test *testing.T) {
+	var bot *account = newAccount()
+	var waiting releasing = releasing{started: make(chan struct{}, 1), release: make(chan struct{})}
+	var run running = start(test, bot, newProvider(), passing(alice), Config{Events: map[string]EventHandler{MessageCapabilityResult: waiting.handle}})
+	bot.give(result("r"))
+	<-waiting.started
+	run.stop()
+	select {
+	case <-run.done:
+		test.Fatal("Run returned while a handler ran")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(waiting.release)
+	<-run.done
+}
+
+// TestAQuietLaneIsUnloadedAndKeepsNoData has alice's handler run once
+// with a short quiet period: her lane is unloaded by Run's own sweep, and
+// botkit holds none of her data for it; her lane then loads again for her
+// next answer, and her removal cuts that one short.
+func TestAQuietLaneIsUnloadedAndKeepsNoData(test *testing.T) {
+	var bot *account = newAccount()
+	bot.contacts[alice] = true
+	bot.allowlist[alice] = true
+	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`}
+	var answered *handled = &handled{}
+	var run running = start(test, bot, newProvider(), passing(alice), Config{Sessions: SessionConfig{QuietAfter: 5 * time.Millisecond}, Events: map[string]EventHandler{MessageCapabilityResult: answered.handle}})
+	bot.give(result("r-first"))
+	eventually(test, "the first done", func() bool { return bot.donePosition() == 1 })
+	eventually(test, "her lane unloaded", func() bool { return run.kit.lanes.Loaded() == 0 })
+	var kept bool
+	run.kit.lock.Lock()
+	_, kept = run.kit.data[alice]
+	run.kit.lock.Unlock()
+	if kept {
+		test.Error("a lane kept her data")
+	}
+	answered.lock.Lock()
+	answered.hold = make(chan struct{})
+	answered.lock.Unlock()
+	bot.give(result("r-again"))
+	eventually(test, "running again", func() bool { return len(answered.requests()) == 2 })
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactRemoved, Contact: alice})
+	eventually(test, "all done", func() bool { return bot.donePosition() == 3 })
+	answered.lock.Lock()
+	var cut int = answered.cut
+	answered.lock.Unlock()
+	if cut != 1 {
+		test.Errorf("the lane loaded again was not cut short: %d", cut)
+	}
+}
+
+// TestAQueuedEventKeepsTheHandlerItArrivedWith queues an answer behind a
+// running one, then replaces the handler: the queued answer still goes
+// to the handler it arrived with, the next to the new one.
+func TestAQueuedEventKeepsTheHandlerItArrivedWith(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var first *handled = &handled{hold: make(chan struct{})}
+	var second *handled = &handled{}
+	var run running = start(test, bot, handler, passing(alice), Config{Events: map[string]EventHandler{MessageCapabilityResult: first.handle}})
+	bot.give(result("r1"))
+	eventually(test, "the first running", func() bool { return len(first.requests()) == 1 })
+	bot.give(result("r2"))
+	// bob's message is handled after r2 is queued, in the inbox's order
+	bot.give(message(bob, "hi"))
+	<-handler.started
+	var err error
+	if err = run.kit.Handle(MessageCapabilityResult, second.handle); err != nil {
+		test.Fatal(err)
+	}
+	close(first.hold)
+	bot.give(result("r3"))
+	eventually(test, "all done", func() bool { return bot.donePosition() == 4 })
+	if !slices.Equal(first.requests(), []string{"r1", "r2"}) || !slices.Equal(second.requests(), []string{"r3"}) {
+		test.Errorf("first %v, second %v", first.requests(), second.requests())
+	}
+}
+
+// TestALaneWithNoRoomIsToldAndHandled loads the most lanes, alice's, then
+// gives bob an answer: he is told the bot is busy, and his event, never
+// handled, is done once alice's is.
+func TestALaneWithNoRoomIsToldAndHandled(test *testing.T) {
+	var bot *account = newAccount()
+	var answered *handled = &handled{hold: make(chan struct{})}
+	start(test, bot, newProvider(), passing(alice), Config{Sessions: SessionConfig{MostLoaded: 1}, Events: map[string]EventHandler{MessageCapabilityResult: answered.handle}})
+	bot.give(result("r-alice"))
+	eventually(test, "alice's running", func() bool { return len(answered.requests()) == 1 })
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: bob, Conversation: bob, Request: "r-bob"})
+	eventually(test, "bob told", func() bool { return slices.Contains(bot.sendsTo(bob), DefaultBusy) })
+	close(answered.hold)
+	eventually(test, "both done", func() bool { return bot.donePosition() == 2 })
+	if slices.Contains(answered.requests(), "r-bob") {
+		test.Errorf("handled %v", answered.requests())
+	}
 }
