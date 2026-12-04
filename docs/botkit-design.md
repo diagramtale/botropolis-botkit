@@ -498,8 +498,9 @@ welcome model judge it, returning what the welcome learned as
     lists every cache (bot, provider, size, when it is deleted), deletes
     one, and clears all, each after a confirmation; removing the bot
     deletes its cache; covered by tests in the app and the CLI.
-11. **Proposed**, put to the requester: `docs/bot-developer-guide.html`
-    in botkit, a provider's guide to the flow and the SDK, asked for by
+11. `docs/bot-developer-guide.html`
+    in botkit, approved by the requester (2026-12-04), who picked
+    *"Approve the guide"* when asked to review the whole guide, a provider's guide to the flow and the SDK, asked for by
     the requester (2026-12-04): *"let's add a
     docs/bot-developer-guide.html to include the questions and google
     sso examples inside. let's example how the flow and sdk work"*. One
