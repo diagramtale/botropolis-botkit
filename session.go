@@ -153,8 +153,10 @@ func tracesBack(callContext context.Context, bot botAccount, person string, self
 // CallCapability calls one of the person's app's capabilities, with
 // arguments, a JSON object, in the bot's direct chat with them; the
 // call's request ID, under which its progress and result come as
-// Messages, or events of a handler registered for their types; Cancel
-// takes it until its result has come.
+// Messages, or events of a handler registered for their types. Cancel
+// takes it until its result has come, among the person's latest 64
+// unanswered calls, while the bot is not restarted and the person has
+// not removed it.
 func (session *Session) CallCapability(callContext context.Context, capability string, arguments json.RawMessage) (string, error) {
 	if len(arguments) == 0 {
 		arguments = json.RawMessage(`{}`)
@@ -174,17 +176,21 @@ var errNotThisPersonsCall error = errors.New("botkit: no unanswered call of this
 
 // Cancel cancels request, a call made with CallCapability on the
 // person's app whose result has not yet come, such as one they have not
-// allowed in time: the app takes its prompt away. A request made for
-// another person, already answered or cancelled, or never made, is
-// refused, and nothing is cancelled.
+// allowed in time: the app takes its prompt away. Refused, with nothing
+// cancelled: a request never made, or made for another person; one
+// already answered or cancelled, or being cancelled; one older than the
+// person's latest 64 unanswered calls; any of a person who removed the
+// bot; and one made before the bot was restarted, as calls are kept in
+// memory only. A cancel that fails may be tried again.
 func (session *Session) Cancel(callContext context.Context, request string) error {
-	if !session.calls.holds(session.account, request) {
+	if !session.calls.claim(session.account, request) {
 		return errNotThisPersonsCall
 	}
 	var err error
 	if err = session.bot.Cancel(callContext, request); err != nil {
+		session.calls.release(session.account, request)
 		return err
 	}
-	session.calls.ended(session.account, request)
+	session.calls.cancelled(session.account, request)
 	return nil
 }

@@ -52,6 +52,11 @@ type account struct {
 	calls      []string
 	// cancelled are the requests Cancel was given.
 	cancelled []string
+	// cancelHold, when set, has each Cancel wait for it once tried.
+	cancelHold chan struct{}
+	// beforeReturning, when set, is run with each call's request before
+	// CallCapability returns it, as a result coming that soon.
+	beforeReturning func(request string)
 	// history is what Latest gives beside the bot's sends, by person.
 	history map[string][]botropolis.HistoryMessage
 	// failures are how many times each named command still fails.
@@ -113,20 +118,41 @@ func (bot *account) Ask(_ context.Context, person string, text string, options [
 // among the calls, from request-1.
 func (bot *account) CallCapability(_ context.Context, person string, capability string, _ json.RawMessage) (string, error) {
 	bot.lock.Lock()
-	defer bot.lock.Unlock()
 	bot.calls = append(bot.calls, person+" "+capability)
-	return fmt.Sprintf("request-%d", len(bot.calls)), nil
+	var request string = fmt.Sprintf("request-%d", len(bot.calls))
+	var hook func(request string) = bot.beforeReturning
+	bot.lock.Unlock()
+	if hook != nil {
+		hook(request)
+	}
+	return request, nil
 }
 
-// Cancel records the request, unless it fails.
+// Cancel records the request, unless it fails, once cancelHold, if set,
+// lets it go on.
 func (bot *account) Cancel(_ context.Context, request string) error {
 	bot.lock.Lock()
+	bot.tries["cancel"]++
+	var hold chan struct{} = bot.cancelHold
+	bot.lock.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	bot.lock.Lock()
 	defer bot.lock.Unlock()
-	if bot.failing("cancel") {
+	if bot.failures["cancel"] > 0 {
+		bot.failures["cancel"]--
 		return errors.New("cancel failed")
 	}
 	bot.cancelled = append(bot.cancelled, request)
 	return nil
+}
+
+// cancelTries is how many times Cancel was called.
+func (bot *account) cancelTries() int {
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	return bot.tries["cancel"]
 }
 
 // Latest records whose history was read, and answers what history holds

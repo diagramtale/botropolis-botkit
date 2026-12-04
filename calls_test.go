@@ -103,16 +103,95 @@ func TestAnAnsweredCallOrARemovedPersonsIsNotCancelled(test *testing.T) {
 	}
 }
 
-// TestOnlyTheLatestCallsAreKept makes one more call than are kept: the
-// oldest can no longer be cancelled, the newest can.
+// TestOnlyTheLatestCallsAreKept makes 65 calls: only the latest 64 are
+// kept, so the oldest can no longer be cancelled, the newest can.
 func TestOnlyTheLatestCallsAreKept(test *testing.T) {
 	var book *callBook = newCallBook()
 	var round int
-	for round = 0; round <= mostOpenCalls; round++ {
+	for round = 0; round < 65; round++ {
 		book.made(alice, fmt.Sprintf("request-%d", round))
 	}
-	if len(book.open[alice]) != mostOpenCalls || book.holds(alice, "request-0") || !book.holds(alice, "request-1") || !book.holds(alice, fmt.Sprintf("request-%d", mostOpenCalls)) {
+	if len(book.open[alice]) != 64 || book.holds(alice, "request-0") || !book.holds(alice, "request-1") || !book.holds(alice, "request-64") {
 		test.Errorf("kept %d: %v", len(book.open[alice]), book.open[alice])
+	}
+}
+
+// TestACancelUnderWayIsTheOnlyOne holds alice's Cancel of a call at the
+// CLI: a second Cancel of it is refused without reaching the CLI. Then a
+// cancel that fails while the call's result comes, or while alice
+// removes the bot, leaves nothing to cancel again.
+func TestACancelUnderWayIsTheOnlyOne(test *testing.T) {
+	var bot *account = newAccount()
+	var book *callBook = newCallBook()
+	var hers *Session = &Session{account: alice, bot: bot, calls: book}
+	var callContext context.Context = context.Background()
+	var cancelHeld func(request string, meanwhile func()) error = func(request string, meanwhile func()) error {
+		bot.cancelHold = make(chan struct{})
+		var tried int = bot.cancelTries()
+		var outcome chan error = make(chan error, 1)
+		go func() { outcome <- hers.Cancel(callContext, request) }()
+		eventually(test, "the cancel at the CLI", func() bool { return bot.cancelTries() == tried+1 })
+		meanwhile()
+		close(bot.cancelHold)
+		return <-outcome
+	}
+	var requests []string
+	var round int
+	for round = 0; round < 3; round++ {
+		var request string
+		var err error
+		if request, err = hers.CallCapability(callContext, "inspect_open", nil); err != nil {
+			test.Fatal(err)
+		}
+		requests = append(requests, request)
+	}
+	var cancelAgain func() = func() {
+		var second error = hers.Cancel(callContext, requests[0])
+		if !errors.Is(second, errNotThisPersonsCall) {
+			test.Errorf("a second cancel while one is under way: %v", second)
+		}
+	}
+	var err error = cancelHeld(requests[0], cancelAgain)
+	if err != nil || bot.cancelTries() != 1 || !slices.Equal(bot.cancelled, []string{requests[0]}) {
+		test.Errorf("the first cancel: %v, tried %d, cancelled %v", err, bot.cancelTries(), bot.cancelled)
+	}
+	bot.fail("cancel", 2)
+	if err = cancelHeld(requests[1], func() { book.ended(alice, requests[1]) }); err == nil {
+		test.Error("a failed cancel told no error")
+	}
+	if err = cancelHeld(requests[2], func() { book.forget(alice) }); err == nil {
+		test.Error("a failed cancel told no error")
+	}
+	bot.cancelHold = nil
+	var request string
+	for _, request = range requests[1:] {
+		if err = hers.Cancel(callContext, request); !errors.Is(err, errNotThisPersonsCall) {
+			test.Errorf("%s, answered or forgotten during a failed cancel: %v", request, err)
+		}
+	}
+	if bot.cancelTries() != 3 {
+		test.Errorf("tried %d", bot.cancelTries())
+	}
+}
+
+// TestAResultBeforeTheCallIsRecordedLeavesItAnswered has the result of
+// alice's call come before CallCapability returns: the call is not
+// recorded as unanswered, and Cancel refuses it.
+func TestAResultBeforeTheCallIsRecordedLeavesItAnswered(test *testing.T) {
+	var bot *account = newAccount()
+	var book *callBook = newCallBook()
+	var hers *Session = &Session{account: alice, bot: bot, calls: book}
+	bot.beforeReturning = func(request string) { book.ended(alice, request) }
+	var request string
+	var err error
+	if request, err = hers.CallCapability(context.Background(), "inspect_open", nil); err != nil {
+		test.Fatal(err)
+	}
+	if book.holds(alice, request) || len(book.early[alice]) != 0 {
+		test.Errorf("open %v, early %v", book.open[alice], book.early[alice])
+	}
+	if err = hers.Cancel(context.Background(), request); !errors.Is(err, errNotThisPersonsCall) || len(bot.cancelled) != 0 {
+		test.Errorf("an answered call: %v, cancelled %v", err, bot.cancelled)
 	}
 }
 

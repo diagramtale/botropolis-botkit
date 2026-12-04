@@ -441,3 +441,13 @@ func TestCancelNamesTheRequestAndASkippedAnswerIsRead(test *testing.T) {
 		test.Errorf("arguments %q", recorded(test, "arguments"))
 	}
 }
+
+// TestAFailedCancelIsTold fails the CLI's cancel: Cancel tells an error.
+func TestAFailedCancelIsTold(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
+	test.Setenv("STAND_IN_FAIL", "cancel")
+	var err error = commandLine.Cancel(context.Background(), "request-7")
+	if err == nil {
+		test.Fatal("a failed cancel told no error")
+	}
+}
