@@ -129,14 +129,18 @@ func (bot *account) CallCapability(_ context.Context, person string, capability 
 }
 
 // Cancel records the request, unless it fails, once cancelHold, if set,
-// lets it go on.
-func (bot *account) Cancel(_ context.Context, request string) error {
+// lets it go on; its context ending first ends it.
+func (bot *account) Cancel(callContext context.Context, request string) error {
 	bot.lock.Lock()
 	bot.tries["cancel"]++
 	var hold chan struct{} = bot.cancelHold
 	bot.lock.Unlock()
 	if hold != nil {
-		<-hold
+		select {
+		case <-hold:
+		case <-callContext.Done():
+			return callContext.Err()
+		}
 	}
 	bot.lock.Lock()
 	defer bot.lock.Unlock()

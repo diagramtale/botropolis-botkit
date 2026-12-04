@@ -11,9 +11,18 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/diagramtale/botropolis-botkit/internal/botropolis"
 )
+
+// isOpen is whether request is an unanswered call made on account's app,
+// as book holds it.
+func isOpen(book *callBook, account string, request string) bool {
+	book.lock.Lock()
+	defer book.lock.Unlock()
+	return book.find(account, request) >= 0
+}
 
 // TestCancelCancelsOnlyThePersonsOwnUnansweredCall has alice's and bob's
 // sessions each call their app: alice's Cancel refuses bob's request and
@@ -46,6 +55,9 @@ func TestCancelCancelsOnlyThePersonsOwnUnansweredCall(test *testing.T) {
 	if err = hers.Cancel(callContext, herRequest); err != nil {
 		test.Fatalf("her own request, again after a failure: %v", err)
 	}
+	if len(book.open[alice]) != 0 {
+		test.Errorf("a cancelled call kept: %v", book.open[alice])
+	}
 	if err = hers.Cancel(callContext, herRequest); !errors.Is(err, errNotThisPersonsCall) {
 		test.Errorf("cancelled twice: %v", err)
 	}
@@ -54,6 +66,9 @@ func TestCancelCancelsOnlyThePersonsOwnUnansweredCall(test *testing.T) {
 	}
 	if err = his.Cancel(callContext, hisRequest); err != nil || !slices.Equal(bot.cancelled, []string{herRequest, hisRequest}) {
 		test.Errorf("bob's own: %v, cancelled %v", err, bot.cancelled)
+	}
+	if len(book.open) != 0 {
+		test.Errorf("cancelled calls kept: %v", book.open)
 	}
 }
 
@@ -83,7 +98,7 @@ func TestAnAnsweredCallOrARemovedPersonsIsNotCancelled(test *testing.T) {
 	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: bob, Conversation: bob, Request: requests[1], Output: json.RawMessage(`{}`)})
 	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: alice, Conversation: "group-1", Request: requests[2], Output: json.RawMessage(`{}`)})
 	eventually(test, "the results done", func() bool { return bot.donePosition() == 3 })
-	if run.kit.calls.holds(alice, requests[0]) || !run.kit.calls.holds(alice, requests[1]) || !run.kit.calls.holds(alice, requests[2]) {
+	if isOpen(run.kit.calls, alice, requests[0]) || !isOpen(run.kit.calls, alice, requests[1]) || !isOpen(run.kit.calls, alice, requests[2]) {
 		test.Errorf("held after the results: %v", run.kit.calls.open[alice])
 	}
 	var err error
@@ -111,7 +126,7 @@ func TestOnlyTheLatestCallsAreKept(test *testing.T) {
 	for round = 0; round < 65; round++ {
 		book.made(alice, fmt.Sprintf("request-%d", round))
 	}
-	if len(book.open[alice]) != 64 || book.holds(alice, "request-0") || !book.holds(alice, "request-1") || !book.holds(alice, "request-64") {
+	if len(book.open[alice]) != 64 || isOpen(book, alice, "request-0") || !isOpen(book, alice, "request-1") || !isOpen(book, alice, "request-64") {
 		test.Errorf("kept %d: %v", len(book.open[alice]), book.open[alice])
 	}
 }
@@ -146,9 +161,13 @@ func TestACancelUnderWayIsTheOnlyOne(test *testing.T) {
 		requests = append(requests, request)
 	}
 	var cancelAgain func() = func() {
-		var second error = hers.Cancel(callContext, requests[0])
-		if !errors.Is(second, errNotThisPersonsCall) {
-			test.Errorf("a second cancel while one is under way: %v", second)
+		var bounded context.Context
+		var stop context.CancelFunc
+		bounded, stop = context.WithTimeout(callContext, time.Second)
+		defer stop()
+		var second error = hers.Cancel(bounded, requests[0])
+		if !errors.Is(second, errNotThisPersonsCall) || bot.cancelTries() != 1 {
+			test.Errorf("a second cancel while one is under way: %v, tried %d", second, bot.cancelTries())
 		}
 	}
 	var err error = cancelHeld(requests[0], cancelAgain)
@@ -187,12 +206,70 @@ func TestAResultBeforeTheCallIsRecordedLeavesItAnswered(test *testing.T) {
 	if request, err = hers.CallCapability(context.Background(), "inspect_open", nil); err != nil {
 		test.Fatal(err)
 	}
-	if book.holds(alice, request) || len(book.early[alice]) != 0 {
+	if isOpen(book, alice, request) || len(book.early[alice]) != 0 {
 		test.Errorf("open %v, early %v", book.open[alice], book.early[alice])
 	}
 	if err = hers.Cancel(context.Background(), request); !errors.Is(err, errNotThisPersonsCall) || len(bot.cancelled) != 0 {
 		test.Errorf("an answered call: %v, cancelled %v", err, bot.cancelled)
 	}
+}
+
+// TestOnlyTheLatestEarlyResultsAreKeptAndARemovalDropsThem has 65
+// results come for calls not yet recorded: only the latest 64 are kept,
+// so the oldest's call is recorded as unanswered once made, the newest's
+// not; alice's removal drops those left.
+func TestOnlyTheLatestEarlyResultsAreKeptAndARemovalDropsThem(test *testing.T) {
+	var book *callBook = newCallBook()
+	var round int
+	for round = 0; round < 65; round++ {
+		book.ended(alice, fmt.Sprintf("request-%d", round))
+	}
+	if len(book.early[alice]) != 64 {
+		test.Errorf("kept %d", len(book.early[alice]))
+	}
+	book.made(alice, "request-0")
+	book.made(alice, "request-64")
+	if !isOpen(book, alice, "request-0") || isOpen(book, alice, "request-64") {
+		test.Errorf("open %v", book.open[alice])
+	}
+	book.ended(bob, "request-bob")
+	book.forget(alice)
+	if len(book.early[alice]) != 0 || len(book.open[alice]) != 0 || len(book.early[bob]) != 1 {
+		test.Errorf("after the removal: open %v, early %v", book.open, book.early)
+	}
+}
+
+// TestTheGreetingsSessionCallsAndCancels has the provider's greeting
+// call alice's app and cancel that call from its own Session: both work,
+// and the cancel reaches the CLI.
+func TestTheGreetingsSessionCallsAndCancels(test *testing.T) {
+	var bot *account = newAccount()
+	var greeter *callingGreeter = &callingGreeter{provider: newProvider(), outcome: make(chan error, 1)}
+	var run running = start(test, bot, greeter, passing(alice), Config{})
+	answer(test, run.kit)
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
+	var err error = <-greeter.outcome
+	if err != nil || len(bot.cancelled) != 1 {
+		test.Errorf("from the greeting's session: %v, cancelled %v", err, bot.cancelled)
+	}
+}
+
+// callingGreeter is a provider whose greeting calls the person's app and
+// cancels the call, telling how it went.
+type callingGreeter struct {
+	*provider
+	outcome chan error
+}
+
+// Admitted calls the person's app and cancels that call.
+func (greeter *callingGreeter) Admitted(callContext context.Context, personal *Session) error {
+	var request string
+	var err error
+	if request, err = personal.CallCapability(callContext, "inspect_open", nil); err == nil {
+		err = personal.Cancel(callContext, request)
+	}
+	greeter.outcome <- err
+	return nil
 }
 
 // TestHistoryMarksASkippedAnswerAndReadsAtMostAThousand reads alice's

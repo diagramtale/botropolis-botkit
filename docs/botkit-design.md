@@ -61,9 +61,9 @@ All by the requester, 2026-12-03, unless dated otherwise.
   it can setup the bot profile, start listening, add a user as a
   contact, and receive a message"*. Where the pages hand over to botkit
   is superseded by the next decision: botkit, not the pages, admits.
-  The setting naming that first page is `Config.LandingPage`: asked why
-  it was called `Pages` when it holds one address, the requester picked
-  *"LandingPage"* (2026-12-04).
+  The setting naming that first page is `Config.LandingPage`: asked
+  why it was called `Pages` when it holds one address, the requester
+  picked *"LandingPage"* (2026-12-04).
 - **Gating, as the requester drew it.** The requester redrew the drawing's
   Gating frame (2026-12-03): the provider's pages gather its own
   information while the app fetches botkit's challenge; the app signs
@@ -179,7 +179,10 @@ All by the requester, 2026-12-03, unless dated otherwise.
   person. Proposed by onboarding-bot-100, beyond what the requester
   chose: the latest 64 unanswered calls per person are kept for
   `Cancel`, in memory only, so a call made before a restart is refused;
-  and `Notes` reads up to 1000 too, as it shares `History`'s cap.
+  and `Notes` reads up to 1000 too, as it shares `History`'s cap. Told
+  that a result matching no call is kept, up to 64 per person, until
+  they remove the bot, the requester picked *"Fix all of Kai's points"*
+  (2026-12-04) over dropping such results.
 
 ## Approved design
 
@@ -692,20 +695,25 @@ welcome model judge it, returning what the welcome learned as
     event queued before `Handle` replaces its handler running on the one
     it arrived with; and an event with no room for its queue handled,
     the person told `Busy`.
-15. `Session.Cancel`, `Message.Skipped` and `History` up to 1000,
-    picked by the requester (2026-12-04, *"Add all three to botkit"*);
-    the 64 calls kept, in memory, proposed by onboarding-bot-100.
-    Tests show `Cancel` cancelling the person's own unanswered call once,
-    refusing another person's, one never made, one already answered or
-    cancelled, and every call of a person who removed the bot; a failed
-    cancel left to be tried again; a second `Cancel` of a call while
-    one is under way refused without reaching the CLI; a call answered
-    or forgotten during a cancel that fails not cancellable again; a
-    result that came before its call was recorded leaving it answered;
-    only the latest 64 calls per person kept; the CLI's `cancel` given
-    the request, and its failure told; an answer that skipped its
-    question read as `Skipped`, one that picked not; and `History`
-    asking for at most 1000.
+15. `Session.Cancel`, `Message.Skipped` and `History` up to 1000, picked
+    by the requester (2026-12-04, *"Add all three to botkit"*); the 64
+    calls kept, in memory, and `Notes` up to 1000, proposed by
+    onboarding-bot-100; results before their call kept, up to 64 per
+    person, as the requester chose (2026-12-04, *"Fix all of Kai's
+    points"*). Tests show `Cancel` cancelling the person's own
+    unanswered call once, leaving it no longer kept, refusing another
+    person's, one never made, one already answered or cancelled, and
+    every call of a person who removed the bot; a failed cancel left to
+    be tried again; a second `Cancel` of a call while one is under way
+    refused at once, without reaching the CLI; a call answered or
+    forgotten during a cancel that fails not cancellable again; a result
+    that came before its call was recorded leaving it answered; only the
+    latest 64 calls, and 64 such results, per person kept, a removal
+    dropping those results; a call and its `Cancel` made from the
+    greeting's session and from a type handler's; the CLI's `cancel`
+    given the request, and its failure told; an answer that skipped its
+    question read as `Skipped`, one that picked not; and `History` and
+    `Notes` asking for at most 1000.
 
 ## Open
 

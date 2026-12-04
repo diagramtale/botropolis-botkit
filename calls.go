@@ -79,13 +79,6 @@ func (book *callBook) release(account string, request string) {
 	}
 }
 
-// holds is whether request is an unanswered call made on account's app.
-func (book *callBook) holds(account string, request string) bool {
-	book.lock.Lock()
-	defer book.lock.Unlock()
-	return book.find(account, request) >= 0
-}
-
 // ended drops request, answered, from account's calls; a result for a
 // request not yet recorded is kept, so made does not record it.
 func (book *callBook) ended(account string, request string) {
