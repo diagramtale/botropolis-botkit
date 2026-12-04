@@ -200,8 +200,8 @@ What it is: everything between "both valid" and the first message.
   it online (`listen`). A `listen` or `inbox --follow` that ends is
   started again after 5 seconds, each end logged at Error to
   `Config.Log`, botkit's one way to tell the provider of a failure it
-  recovers from itself. **Proposed**, put to the requester
-  (2026-12-04).
+  recovers from itself. Approved by the requester (2026-12-04):
+  *"Approve the 5-second restart"*.
 - Once the person's app has added the bot, botkit makes their session and
   calls `Admitted`, where the provider greets them.
 
