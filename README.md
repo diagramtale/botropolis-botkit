@@ -1,0 +1,66 @@
+# botkit
+
+The Go SDK for third-party Botropolis bots. botkit holds the workflow every
+bot provider needs, so a provider writes only its own logic:
+
+- **Gating**: a sealed challenge, proof of work and App Attest, checked by
+  the `botropolis` CLI. If the provider has pages, it also calls the
+  provider's `Validate` on what they gathered. A person passes only if
+  both are valid.
+- **Provisioning**: botkit keeps the bot's account online and puts a
+  person who passed on its allowlist. Once they add the bot, it calls
+  `Admitted`.
+- **Account isolation**: each person's messages go to `Messages` in a
+  `Session` of their own. A session reaches only that person's account.
+- **Termination**: when a person removes the bot, or the provider calls
+  `Kit.Remove`, botkit stops their session and removes the contact and
+  the allowlist entry. Then it calls `Removed`, retrying until it
+  succeeds.
+
+The decisions, the design and the acceptance criteria are in
+[`docs/design.md`](docs/design.md), and the parts are in
+[`docs/architecture.md`](docs/architecture.md).
+
+## Use
+
+```go
+kit, err := botkit.New(botkit.Config{
+    Profile:  "my-bot",                      // the bot's Botropolis profile
+    CLI:      "/usr/local/bin/botropolis",
+    Password: password,                      // opens the profile's keys
+    Gate:     "https://example.com/gate",    // where GateHandler is served
+    SealKey:  sealKey,                       // 64 hex digits, secret
+    Pages:    "https://example.com/start",   // "" for no pages of its own
+}, myHandler)
+
+http.Handle("/gate/", http.StripPrefix("/gate", kit.GateHandler()))
+go kit.Run(ctx)
+
+// When the provider closes a person's account itself:
+err = kit.Remove(ctx, account)
+```
+
+`myHandler` implements `botkit.Handler`: `Validate`, `Admitted`,
+`Messages` and `Removed`. [`examples/echo`](examples/echo/main.go) is a
+whole bot.
+
+botkit needs a `botropolis` CLI whose `gate challenge` takes `--pages`
+and whose `gate check` prints what the pages gathered. That change is in
+freechat, under the same task.
+
+## Check
+
+You need Go 1.26.4.
+
+```sh
+make check   # build, format check, go vet, every test with -race
+```
+
+`make check` also runs `structure_test.go`, which fails on:
+
+- a Go file that doesn't begin with its docstring
+- an exported item without a docstring
+- a variable without its type
+- a name that is a single letter or an abbreviation
+- an internal package that imports one not above it in
+  [`internal/README.md`](internal/README.md)

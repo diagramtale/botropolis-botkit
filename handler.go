@@ -1,0 +1,82 @@
+// What a provider implements, and what it is given.
+
+package botkit
+
+import (
+	"context"
+	"encoding/json"
+)
+
+// Handler is a provider's own logic: botkit calls it for gating,
+// provisioning, each person's messages and termination
+// (docs/design.md §3, Account isolation).
+type Handler interface {
+	// Validate judges what the provider's pages gathered, signed by the
+	// account: whether to let the person in, and the data to keep beside
+	// them. It is called only once botkit's own check has passed, and only
+	// when Config.Pages is set. An error answers the app "too many at
+	// once", letting no one in.
+	Validate(callContext context.Context, account string, gathered json.RawMessage) (Verdict, error)
+	// Admitted is called once a person let in has added the bot: greet
+	// them.
+	Admitted(callContext context.Context, session *Session) error
+	// Messages is what the person wrote, in order; what arrived while
+	// their last call ran comes together.
+	Messages(callContext context.Context, session *Session, messages []Message) error
+	// Removed is called once the person has removed the bot, or the
+	// provider called Kit.Remove: delete the provider's own account for
+	// them. An error, or a restart before it returns, has it called
+	// again, so it must be safe to repeat.
+	Removed(callContext context.Context, account string) error
+}
+
+// Verdict is Validate's judgement.
+type Verdict struct {
+	// Pass lets the person in.
+	Pass bool
+	// Data is kept beside the person, given back as Session.Data; at most
+	// LargestData bytes of JSON, or none.
+	Data json.RawMessage
+}
+
+// LargestData is the most a Verdict's Data holds, in bytes.
+const LargestData int = 8 * 1024
+
+// The message types a Message may have.
+const (
+	// MessageText is a text message.
+	MessageText string = "text"
+	// MessageQuestion is a question message.
+	MessageQuestion string = "question"
+	// MessageAnswer is an answer to a question message.
+	MessageAnswer string = "answer"
+	// MessageCapabilityResult is the result of a call made with
+	// Session.CallCapability.
+	MessageCapabilityResult string = "capability_result"
+	// MessageCapabilityProgress is a progress update of such a call.
+	MessageCapabilityProgress string = "capability_progress"
+)
+
+// Message is one thing the person wrote, or a result of a call made on
+// their app, in their direct chat with the bot.
+type Message struct {
+	// Hash names the message; empty for a capability's result.
+	Hash string
+	// From is the author's account ID: the person, or, read from the
+	// history, the bot.
+	From string
+	// Type is one of the Message types above, or another the app sent.
+	Type string
+	// Text is the message's text.
+	Text string
+	// Options are a question's options' labels, read from the history.
+	Options []string
+	// Picked are the labels an answer picked, read from the history.
+	Picked []string
+	// Request is the call a capability's result or progress belongs to.
+	Request string
+	// Output is a capability's result, or its progress.
+	Output json.RawMessage
+	// Failure is a capability's error, as Botropolis wrote it.
+	Failure json.RawMessage
+}

@@ -1,0 +1,267 @@
+// What botkit does with each inbox event: a person's message onto their
+// session, their adding the bot greeted, their removal ended, the done
+// position moved.
+
+package botkit
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/diagramtale/botropolis-botkit/internal/botropolis"
+	"github.com/diagramtale/botropolis-botkit/internal/session"
+)
+
+// dataTracePrefix starts the hidden trace keeping a person's data in
+// their chat with the bot.
+const dataTracePrefix string = "botkit-data "
+
+// handle acts on one event, in the order the inbox gives them; one begun
+// already, or behind the done position, is passed over. A message in a
+// group is not one person's, and is left (docs/design.md §3).
+func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) {
+	if !kit.ledger.Begin(each.Identifier) {
+		return
+	}
+	var identifier int64 = each.Identifier
+	var handled func() = func() {
+		kit.ledger.Finish(callContext, identifier)
+	}
+	kit.lock.Lock()
+	var self string = kit.self
+	kit.lock.Unlock()
+	switch {
+	case each.Type == botropolis.EventMessage && each.From != "" && each.From != self && each.Conversation == each.From:
+		if !kit.mayTalk(callContext, each.From) {
+			handled()
+			return
+		}
+		var messageType string = each.MessageType
+		if messageType == "" {
+			messageType = MessageText
+		}
+		kit.enqueue(callContext, each.From, event{message: Message{Hash: each.Hash, From: each.From, Type: messageType, Text: each.Text}}, handled)
+	case (each.Type == botropolis.EventCapabilityResult || each.Type == botropolis.EventCapabilityProgress) && each.From != "" && each.From != self:
+		var output json.RawMessage = each.Output
+		if each.Type == botropolis.EventCapabilityProgress {
+			output = each.Progress
+		}
+		kit.enqueue(callContext, each.From, event{message: Message{From: each.From, Type: each.Type, Request: each.Request, Output: output, Failure: each.Failure}}, handled)
+	case each.Type == botropolis.EventContactAccepted && each.Contact != "":
+		kit.enqueue(callContext, each.Contact, event{admitted: true}, handled)
+	case each.Type == botropolis.EventContactRemoved && each.Contact != "":
+		kit.forget(each.Contact)
+		kit.retrying.Add(1)
+		go func() {
+			defer kit.retrying.Done()
+			if kit.settle(callContext, each.Contact) == nil {
+				handled()
+			}
+		}()
+	default:
+		handled()
+	}
+}
+
+// enqueue queues the event on the person's session; with no room for it,
+// they are told the bot is busy, and it is handled.
+func (kit *Kit) enqueue(callContext context.Context, account string, queued event, handled func()) {
+	if kit.sessions.Enqueue(account, session.Item[event]{Event: queued, Handled: handled}) {
+		return
+	}
+	kit.log.Info("no room for a session", "account", account)
+	kit.tell(callContext, account, kit.config.Words.Busy)
+	handled()
+}
+
+// mayTalk says whether the person's message is within their few a
+// minute; past it, they are told once until one is let through again.
+func (kit *Kit) mayTalk(callContext context.Context, account string) bool {
+	var allowed bool = kit.limits.MayTalk(account)
+	kit.lock.Lock()
+	var told bool = kit.told[account]
+	if allowed {
+		delete(kit.told, account)
+	} else {
+		kit.told[account] = true
+	}
+	kit.lock.Unlock()
+	if !allowed && !told {
+		kit.tell(callContext, account, kit.config.Words.TooFast)
+	}
+	return allowed
+}
+
+// tell sends the person text, logging a failure.
+func (kit *Kit) tell(callContext context.Context, account string, text string) {
+	var err error = kit.bot.Send(callContext, account, text)
+	if err != nil {
+		kit.log.Error("telling a person failed", "account", account, "error", err.Error())
+	}
+}
+
+// runBatch runs one batch of a person's events on the Handler: Admitted
+// first if they added the bot, then their messages. A Handler's error is
+// logged with the account and told to the person in plain words.
+func (kit *Kit) runBatch(callContext context.Context, account string, events []event) {
+	var admitted bool
+	var messages []Message
+	var each event
+	for _, each = range events {
+		if each.admitted {
+			admitted = true
+			continue
+		}
+		messages = append(messages, each.message)
+	}
+	var personal *Session = &Session{account: account, data: kit.dataOf(callContext, account, admitted), bot: kit.bot}
+	var err error
+	if admitted {
+		kit.log.Info("a person added the bot", "account", account)
+		if err = kit.handler.Admitted(callContext, personal); err != nil {
+			kit.failed(callContext, account, "Admitted", err)
+		}
+	}
+	if len(messages) > 0 && callContext.Err() == nil {
+		if err = kit.handler.Messages(callContext, personal, messages); err != nil {
+			kit.failed(callContext, account, "Messages", err)
+		}
+	}
+}
+
+// failed logs a Handler's failure with the account, never what the person
+// wrote, and tells them, unless their session was stopped.
+func (kit *Kit) failed(callContext context.Context, account string, call string, err error) {
+	if callContext.Err() != nil {
+		return
+	}
+	kit.log.Error("the handler failed", "account", account, "call", call, "error", err.Error())
+	kit.tell(callContext, account, kit.config.Words.Failed)
+}
+
+// dataOf is the person's data: kept in memory once read; on their adding
+// the bot, what Validate gave, written into their chat as a hidden trace
+// so a restart finds it; otherwise read from that trace.
+func (kit *Kit) dataOf(callContext context.Context, account string, admitted bool) json.RawMessage {
+	kit.lock.Lock()
+	var pending json.RawMessage
+	var waiting bool
+	pending, waiting = kit.pending[account]
+	var read known
+	var have bool
+	read, have = kit.data[account]
+	var self string = kit.self
+	kit.lock.Unlock()
+	if admitted && waiting {
+		if len(pending) > 0 {
+			var err error = kit.bot.SendHiddenTrace(callContext, account, dataTracePrefix+string(pending))
+			if err != nil {
+				kit.log.Error("keeping a person's data in their chat failed", "account", account, "error", err.Error())
+			}
+		}
+		kit.lock.Lock()
+		delete(kit.pending, account)
+		kit.data[account] = known{data: pending}
+		kit.lock.Unlock()
+		return pending
+	}
+	if have {
+		return read.data
+	}
+	var trace botropolis.HistoryMessage
+	var found bool
+	var err error
+	if trace, found, err = kit.bot.LatestTraceFrom(callContext, account, self); err != nil {
+		kit.log.Error("reading a person's data failed", "account", account, "error", err.Error())
+		return nil
+	}
+	var data json.RawMessage
+	if found && strings.HasPrefix(trace.Text, dataTracePrefix) && json.Valid([]byte(strings.TrimPrefix(trace.Text, dataTracePrefix))) {
+		data = json.RawMessage(strings.TrimPrefix(trace.Text, dataTracePrefix))
+	}
+	kit.lock.Lock()
+	kit.data[account] = known{data: data}
+	kit.lock.Unlock()
+	return data
+}
+
+// forget drops everything botkit holds of the person: their session and
+// its queue, their counts and their data; they are marked as being
+// removed.
+func (kit *Kit) forget(account string) {
+	kit.sessions.Forget(account)
+	kit.limits.Forget(account)
+	kit.lock.Lock()
+	delete(kit.pending, account)
+	delete(kit.data, account)
+	delete(kit.told, account)
+	kit.removing[account] = true
+	kit.lock.Unlock()
+}
+
+// settle removes the person from the bot's contacts and allowlist, unless
+// they were let in again meanwhile, then calls Handler.Removed; a failed
+// step is tried again after a growing wait, until all is done (nil) or callContext
+// ends (its error).
+func (kit *Kit) settle(callContext context.Context, account string) error {
+	var wait time.Duration = kit.retry
+	var removed bool
+	for {
+		if kit.removeOnce(callContext, account, &removed) {
+			kit.log.Info("a person removed", "account", account)
+			return nil
+		}
+		var timer *time.Timer = time.NewTimer(wait)
+		select {
+		case <-callContext.Done():
+			timer.Stop()
+			return callContext.Err()
+		case <-timer.C:
+		}
+		wait = min(wait*2, longestRetry)
+	}
+}
+
+// removeOnce tries the removal once, the contact and allowlist entry
+// first, then Handler.Removed; whether it is done. removed records that
+// the first part is done, so a retry calls only Removed. A person let in
+// again before that part is left as they are.
+func (kit *Kit) removeOnce(callContext context.Context, account string, removed *bool) bool {
+	var change *sync.Mutex = kit.change(account)
+	change.Lock()
+	kit.lock.Lock()
+	var still bool = kit.removing[account]
+	kit.lock.Unlock()
+	if !*removed && !still {
+		change.Unlock()
+		kit.log.Info("a person let in again before their removal; left in", "account", account)
+		return true
+	}
+	if !*removed {
+		var err error
+		if err = kit.bot.RemoveContact(callContext, account); err != nil {
+			change.Unlock()
+			kit.log.Error("removing a contact failed; trying again", "account", account, "error", err.Error())
+			return false
+		}
+		if err = kit.bot.AllowlistRemove(callContext, account); err != nil {
+			change.Unlock()
+			kit.log.Error("taking a person off the allowlist failed; trying again", "account", account, "error", err.Error())
+			return false
+		}
+		kit.lock.Lock()
+		delete(kit.removing, account)
+		kit.lock.Unlock()
+		*removed = true
+	}
+	change.Unlock()
+	var err error = kit.handler.Removed(callContext, account)
+	if err != nil {
+		kit.log.Error("the handler's Removed failed; calling it again", "account", account, "error", err.Error())
+		return false
+	}
+	return true
+}

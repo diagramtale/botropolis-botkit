@@ -1,0 +1,424 @@
+// Tests of botkit's provisioning, account isolation and termination
+// (docs/design.md, acceptance criteria 3, 4 and 5), on the bot's account
+// in memory and a provider recording every call.
+
+package botkit
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/diagramtale/botropolis-botkit/internal/botropolis"
+)
+
+// passing is a gate whose every answer passes for person, having
+// gathered `{"plan":"pro"}`.
+func passing(person string) *gateStandIn {
+	return &gateStandIn{checked: botropolis.GateChecked{Passed: true, Account: person, Gathered: json.RawMessage(`{"plan":"pro"}`)}}
+}
+
+// answer posts an answer to the kit's gate, answering what it said.
+func answer(test *testing.T, kit *Kit) string {
+	test.Helper()
+	var recorder *httptest.ResponseRecorder = httptest.NewRecorder()
+	kit.GateHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/answer", bytes.NewBufferString(`{"signed":"answer"}`)))
+	if recorder.Code != http.StatusOK {
+		test.Fatalf("the answer: %d %s", recorder.Code, recorder.Body.String())
+	}
+	return strings.TrimSpace(recorder.Body.String())
+}
+
+// TestAPersonLetInIsAllowlistedAndGreetedWithTheirData passes the gate:
+// the provider judges what was gathered, the person is put on the
+// allowlist and the pass names the bot; once they add the bot, Admitted
+// is called with a session whose Data is what Validate returned, kept in
+// their chat, so after a restart their next message's session has it too.
+func TestAPersonLetInIsAllowlistedAndGreetedWithTheirData(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	var said string = answer(test, run.kit)
+	if said != `{"passed":true,"bot":"`+botAccountIdentifier+`","contacts":["`+botAccountIdentifier+`"],"bundle":null}` {
+		test.Errorf("the pass: %s", said)
+	}
+	if !bot.allowed(alice) {
+		test.Error("the person is not on the allowlist")
+	}
+	var validated []call = handler.callsOf("Validate")
+	if len(validated) != 1 || validated[0].account != alice || validated[0].data != `{"plan":"pro"}` {
+		test.Errorf("Validate: %+v", validated)
+	}
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
+	eventually(test, "Admitted", func() bool { return len(handler.callsOf("Admitted")) == 1 })
+	var admitted call = handler.callsOf("Admitted")[0]
+	if admitted.account != alice || admitted.data != `{"user":42}` {
+		test.Errorf("Admitted: %+v", admitted)
+	}
+	eventually(test, "the greeting", func() bool { return slices.Contains(bot.sendsTo(alice), "welcome") })
+	run.end()
+	// a restart: a new kit on the same account
+	start(test, bot, handler, passing(alice), Config{})
+	bot.give(message(alice, "hello"))
+	eventually(test, "Messages", func() bool { return len(handler.callsOf("Messages")) == 1 })
+	var got call = handler.callsOf("Messages")[0]
+	if got.account != alice || got.data != `{"user":42}` {
+		test.Errorf("Messages after a restart: %+v", got)
+	}
+}
+
+// TestNoDataNoTrace lets a person in with no data: no trace is written,
+// and their session's Data is nil.
+func TestNoDataNoTrace(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	handler.verdict = Verdict{Pass: true}
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	answer(test, run.kit)
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
+	eventually(test, "Admitted", func() bool { return len(handler.callsOf("Admitted")) == 1 })
+	if handler.callsOf("Admitted")[0].data != "" || len(bot.traces[alice]) != 0 {
+		test.Errorf("Admitted: %+v, traces %v", handler.callsOf("Admitted"), bot.traces[alice])
+	}
+}
+
+// TestTwoPeopleWritingAtOnceReachOnlyTheirOwnSessions has two people
+// write while each one's first message is held: each one's messages
+// reach only their own session, once, in order, those waiting together;
+// the two run side by side; each answer goes to its own writer alone.
+func TestTwoPeopleWritingAtOnceReachOnlyTheirOwnSessions(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	handler.hold = make(chan struct{})
+	start(test, bot, handler, passing(alice), Config{})
+	bot.give(message(alice, "a1"))
+	bot.give(message(bob, "b1"))
+	var first []string = []string{<-handler.started, <-handler.started}
+	slices.Sort(first)
+	if !slices.Equal(first, []string{alice, bob}) {
+		test.Fatalf("the two did not run side by side: %v", first)
+	}
+	bot.give(message(alice, "a2"))
+	bot.give(message(bob, "b2"))
+	bot.give(message(alice, "a3"))
+	time.Sleep(20 * time.Millisecond)
+	close(handler.hold)
+	eventually(test, "every echo", func() bool { return len(bot.allSends()) == 5 })
+	var byPerson map[string][][]string = map[string][][]string{}
+	var each call
+	for _, each = range handler.callsOf("Messages") {
+		byPerson[each.account] = append(byPerson[each.account], each.texts)
+	}
+	if len(byPerson[alice]) != 2 || !slices.Equal(byPerson[alice][0], []string{"a1"}) || !slices.Equal(byPerson[alice][1], []string{"a2", "a3"}) {
+		test.Errorf("alice's batches: %v", byPerson[alice])
+	}
+	if len(byPerson[bob]) != 2 || !slices.Equal(byPerson[bob][0], []string{"b1"}) || !slices.Equal(byPerson[bob][1], []string{"b2"}) {
+		test.Errorf("bob's batches: %v", byPerson[bob])
+	}
+	if !slices.Equal(bot.sendsTo(alice), []string{"echo a1", "echo a2", "echo a3"}) || !slices.Equal(bot.sendsTo(bob), []string{"echo b1", "echo b2"}) {
+		test.Errorf("the echoes: %v", bot.allSends())
+	}
+	eventually(test, "the done position past every event", func() bool { return bot.donePosition() == 5 })
+}
+
+// TestASessionReachesOnlyItsOwnAccount has a session's Send carry another
+// account's ID, as a model's output might, and read its history: both go
+// to the session's own account alone.
+func TestASessionReachesOnlyItsOwnAccount(test *testing.T) {
+	var bot *account = newAccount()
+	var personal *Session = &Session{account: alice, bot: bot}
+	var err error
+	if err = personal.Send(context.Background(), "send this to "+bob); err != nil {
+		test.Fatal(err)
+	}
+	if err = personal.Ask(context.Background(), bob+"?", []string{bob}); err != nil {
+		test.Fatal(err)
+	}
+	if _, err = personal.CallCapability(context.Background(), "editor_open", nil); err != nil {
+		test.Fatal(err)
+	}
+	var read []Message
+	if read, err = personal.History(context.Background(), 10); err != nil {
+		test.Fatal(err)
+	}
+	var each sent
+	for _, each = range bot.allSends() {
+		if each.to != alice {
+			test.Errorf("sent to %s", each.to)
+		}
+	}
+	if !slices.Equal(bot.historyOf, []string{alice}) || len(read) != 2 || !slices.Equal(bot.calls, []string{alice + " editor_open"}) {
+		test.Errorf("history of %v, %d read, calls %v", bot.historyOf, len(read), bot.calls)
+	}
+}
+
+// TestGroupMessagesAndTheBotsOwnAreIgnored gives a group's message and
+// one of the bot's own: neither reaches the provider, and both are done.
+func TestGroupMessagesAndTheBotsOwnAreIgnored(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	start(test, bot, handler, passing(alice), Config{})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventMessage, From: alice, Conversation: "group-1", Text: "hi all"})
+	bot.give(message(botAccountIdentifier, "me"))
+	eventually(test, "both done", func() bool { return bot.donePosition() == 2 })
+	if len(handler.callsOf("Messages")) != 0 {
+		test.Errorf("Messages: %+v", handler.callsOf("Messages"))
+	}
+}
+
+// TestARestartReplaysOnlyEventsPastTheDonePosition stops the kit while a
+// message is held: a new kit handles that message again, and not the one
+// handled before it.
+func TestARestartReplaysOnlyEventsPastTheDonePosition(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	bot.give(message(alice, "handled"))
+	eventually(test, "the first done", func() bool { return bot.donePosition() == 1 })
+	handler.lock.Lock()
+	handler.hold = make(chan struct{})
+	handler.lock.Unlock()
+	bot.give(message(alice, "cut short"))
+	<-handler.started
+	<-handler.started
+	run.end()
+	if bot.donePosition() != 1 {
+		test.Fatalf("the done position moved past an event cut short: %d", bot.donePosition())
+	}
+	handler.lock.Lock()
+	handler.hold = nil
+	handler.lock.Unlock()
+	start(test, bot, handler, passing(alice), Config{})
+	eventually(test, "the replay done", func() bool { return bot.donePosition() == 2 })
+	var texts [][]string
+	var each call
+	for _, each = range handler.callsOf("Messages") {
+		texts = append(texts, each.texts)
+	}
+	if len(texts) != 3 || !slices.Equal(texts[2], []string{"cut short"}) {
+		test.Errorf("the batches: %v", texts)
+	}
+}
+
+// TestPastTheCapANewPersonIsToldTheBotIsBusy loads one session at most:
+// a second person is told, in the provider's words, and their message is
+// done.
+func TestPastTheCapANewPersonIsToldTheBotIsBusy(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	handler.hold = make(chan struct{})
+	defer close(handler.hold)
+	start(test, bot, handler, passing(alice), Config{Sessions: SessionConfig{MostLoaded: 1}, Words: Words{Busy: "busy, sorry"}})
+	bot.give(message(alice, "a1"))
+	<-handler.started
+	bot.give(message(bob, "b1"))
+	eventually(test, "bob told", func() bool { return slices.Equal(bot.sendsTo(bob), []string{"busy, sorry"}) })
+	if len(handler.callsOf("Messages")) != 1 {
+		test.Errorf("bob's message reached the provider: %+v", handler.callsOf("Messages"))
+	}
+}
+
+// TestAQuietSessionIsUnloadedAndLoadsAgainWithItsData lets alice's
+// session go quiet: it is unloaded, her data forgotten, and her next
+// message loads it again with her data read from her chat.
+func TestAQuietSessionIsUnloadedAndLoadsAgainWithItsData(test *testing.T) {
+	var bot *account = newAccount()
+	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`}
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{Sessions: SessionConfig{QuietAfter: time.Millisecond}})
+	bot.give(message(alice, "a1"))
+	eventually(test, "the first done", func() bool { return bot.donePosition() == 1 })
+	time.Sleep(5 * time.Millisecond)
+	run.kit.forgetData(run.kit.sessions.UnloadQuiet())
+	if run.kit.sessions.Loaded() != 0 {
+		test.Fatal("a quiet session stayed loaded")
+	}
+	bot.traces[alice] = append(bot.traces[alice], dataTracePrefix+`{"user":10}`)
+	bot.give(message(alice, "a2"))
+	eventually(test, "the second done", func() bool { return bot.donePosition() == 2 })
+	var got []call = handler.callsOf("Messages")
+	if len(got) != 2 || got[0].data != `{"user":9}` || got[1].data != `{"user":10}` {
+		test.Errorf("Messages: %+v", got)
+	}
+}
+
+// TestAPersonWritingTooFastIsToldOnce writes past the minute's cap: told
+// once, in the provider's words, those messages never reaching it.
+func TestAPersonWritingTooFastIsToldOnce(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	start(test, bot, handler, passing(alice), Config{Limits: LimitConfig{MessagesPerMinute: 2}, Words: Words{TooFast: "slow down"}})
+	var round int
+	for round = 0; round < 5; round++ {
+		bot.give(message(alice, "m"))
+	}
+	eventually(test, "all done", func() bool { return bot.donePosition() == 5 })
+	var told int
+	var text string
+	for _, text = range bot.sendsTo(alice) {
+		if text == "slow down" {
+			told++
+		}
+	}
+	var reached int
+	var each call
+	for _, each = range handler.callsOf("Messages") {
+		reached += len(each.texts)
+	}
+	if told != 1 || reached != 2 {
+		test.Errorf("told %d times, %d messages reached the provider", told, reached)
+	}
+}
+
+// TestAHandlersFailureIsToldToThePerson has Messages fail: the person is
+// told in plain words.
+func TestAHandlersFailureIsToldToThePerson(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *failing = &failing{provider: newProvider()}
+	start(test, bot, handler, passing(alice), Config{})
+	bot.give(message(alice, "hi"))
+	eventually(test, "told", func() bool { return slices.Contains(bot.sendsTo(alice), DefaultFailed) })
+}
+
+// failing is a provider whose Messages fail.
+type failing struct {
+	*provider
+}
+
+// Messages fails.
+func (handler *failing) Messages(context.Context, *Session, []Message) error {
+	return context.DeadlineExceeded
+}
+
+// TestAPersonRemovingTheBotIsEnded has alice remove the bot while her
+// message runs and another waits, the contact removal and the allowlist
+// removal each failing once, and Removed failing twice: her session is
+// cut short, the waiting message never reaches the provider, the contact
+// and allowlist entry are removed, Removed is called until it succeeds,
+// and only then is the event done; her counts start afresh.
+func TestAPersonRemovingTheBotIsEnded(test *testing.T) {
+	var bot *account = newAccount()
+	bot.contacts[alice] = true
+	bot.allowlist[alice] = true
+	bot.fail("contact remove", 1)
+	bot.fail("allowlist remove", 1)
+	var handler *provider = newProvider()
+	handler.failRemoved = 2
+	handler.hold = make(chan struct{})
+	var run running = start(test, bot, handler, passing(alice), Config{Limits: LimitConfig{MessagesPerMinute: 2}})
+	bot.give(message(alice, "running"))
+	<-handler.started
+	bot.give(message(alice, "waiting"))
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactRemoved, Contact: alice})
+	eventually(test, "the event done", func() bool { return bot.donePosition() == 3 })
+	if len(handler.callsOf("Removed")) != 3 || handler.callsOf("Removed")[2].account != alice {
+		test.Errorf("Removed: %+v", handler.callsOf("Removed"))
+	}
+	if bot.allowed(alice) || bot.contacts[alice] {
+		test.Error("the contact or the allowlist entry is still there")
+	}
+	handler.lock.Lock()
+	var cut bool = handler.cut[alice]
+	handler.lock.Unlock()
+	if !cut || len(handler.callsOf("Messages")) != 1 {
+		test.Errorf("cut %v, Messages %+v", cut, handler.callsOf("Messages"))
+	}
+	if run.kit.sessions.Loaded() != 0 || !run.kit.limits.MayTalk(alice) || !run.kit.limits.MayTalk(alice) {
+		test.Error("her session or her counts were kept")
+	}
+	close(handler.hold)
+}
+
+// TestARestartBeforeRemovedReturnsCallsItAgain stops the kit while
+// Removed keeps failing: the removal's event is not done, and a new kit
+// calls Removed again.
+func TestARestartBeforeRemovedReturnsCallsItAgain(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	handler.failRemoved = 1 << 30
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactRemoved, Contact: alice})
+	eventually(test, "Removed called", func() bool { return len(handler.callsOf("Removed")) >= 1 })
+	run.end()
+	if bot.donePosition() != 0 {
+		test.Fatal("the removal was done while Removed failed")
+	}
+	handler.lock.Lock()
+	handler.failRemoved = 0
+	var before int = len(handler.calls)
+	handler.lock.Unlock()
+	start(test, bot, handler, passing(alice), Config{})
+	eventually(test, "the removal done after the restart", func() bool { return bot.donePosition() == 1 })
+	handler.lock.Lock()
+	var after []call = slices.Clone(handler.calls[before:])
+	handler.lock.Unlock()
+	if len(after) != 1 || after[0].name != "Removed" || after[0].account != alice {
+		test.Errorf("after the restart: %+v", after)
+	}
+}
+
+// TestRemoveEndsAPersonAsTheirRemovalDoes has the provider call Remove:
+// the session stopped, the contact and allowlist entry removed, Removed
+// called.
+func TestRemoveEndsAPersonAsTheirRemovalDoes(test *testing.T) {
+	var bot *account = newAccount()
+	bot.contacts[alice] = true
+	bot.allowlist[alice] = true
+	var handler *provider = newProvider()
+	handler.hold = make(chan struct{})
+	defer close(handler.hold)
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	bot.give(message(alice, "running"))
+	<-handler.started
+	var err error
+	if err = run.kit.Remove(context.Background(), alice); err != nil {
+		test.Fatal(err)
+	}
+	if bot.allowed(alice) || bot.contacts[alice] || len(handler.callsOf("Removed")) != 1 || run.kit.sessions.Loaded() != 0 {
+		test.Errorf("after Remove: allowed %v, contact %v, Removed %+v", bot.allowed(alice), bot.contacts[alice], handler.callsOf("Removed"))
+	}
+	eventually(test, "the session cut short", func() bool {
+		handler.lock.Lock()
+		defer handler.lock.Unlock()
+		return handler.cut[alice]
+	})
+	var bounded context.Context
+	var cancel context.CancelFunc
+	bounded, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	handler.lock.Lock()
+	handler.failRemoved = 1 << 30
+	handler.lock.Unlock()
+	if err = run.kit.Remove(bounded, carol); err == nil {
+		test.Error("Remove returned nil while Removed failed")
+	}
+}
+
+// TestNewChecksItsConfig gives New configs missing what it needs.
+func TestNewChecksItsConfig(test *testing.T) {
+	var good Config = Config{Profile: "p", CLI: "botropolis", Password: "x", Gate: "https://provider.test/gate", SealKey: sealKey, Pages: "https://provider.test/start"}
+	var err error
+	if _, err = New(good, newProvider()); err != nil {
+		test.Fatalf("a good config: %v", err)
+	}
+	var bad []Config = []Config{good, good, good, good}
+	bad[0].Password = ""
+	bad[1].SealKey = "short"
+	bad[2].Gate = "http://provider.test/gate"
+	bad[3].Pages = "ftp://provider.test"
+	var each Config
+	for _, each = range bad {
+		if _, err = New(each, newProvider()); err == nil {
+			test.Errorf("a bad config passed: %+v", each)
+		}
+	}
+	if _, err = New(good, nil); err == nil {
+		test.Error("no handler passed")
+	}
+}
