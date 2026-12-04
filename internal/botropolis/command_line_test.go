@@ -10,7 +10,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -94,9 +96,10 @@ func TestAFailedPrivateCommandDoesNotQuoteWhatItSaid(test *testing.T) {
 // TestFollowEventsDecodesEachLineAndRestarts follows the stand-in's inbox,
 // a bad line after its first event: the bad line ends it, reported
 // without quoting it, and it is started again, giving the first event
-// again rather than skipping the line; then decodes a capability's
-// result; then follows one that ends after its events, and checks it is started again and gives them
-// again, as `inbox --follow` does after the done position.
+// again rather than skipping the line, every command stopped and waited
+// for; then decodes a capability's result; then follows one that ends
+// after its events, and checks it is started again and gives them again,
+// as `inbox --follow` does after the done position.
 func TestFollowEventsDecodesEachLineAndRestarts(test *testing.T) {
 	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
 	var events string = filepath.Join(test.TempDir(), "events")
@@ -131,6 +134,7 @@ not json
 	if len(problems) == 0 || strings.Contains(problems[0].Error(), "not json") {
 		test.Fatalf("problems %v", problems)
 	}
+	everyInboxEnded(test)
 	if err = os.WriteFile(events, []byte(`{"id":4,"type":"capability_result","request":"r-1","output":{"memory":"m"}}`+"\n"), 0o600); err != nil {
 		test.Fatal(err)
 	}
@@ -292,4 +296,70 @@ func TestTheLatestRecordIsReadAndANewOneSentHidden(test *testing.T) {
 	if recorded(test, "input") != "private notes--\n" {
 		test.Errorf("input %q", recorded(test, "input"))
 	}
+}
+
+// everyInboxEnded checks each `inbox --follow` the stand-in started has
+// ended and been waited for: a process still running, or ended but never
+// waited for, still answers a signal.
+func everyInboxEnded(test *testing.T) {
+	var started []string = strings.Fields(recorded(test, "inbox-processes"))
+	if len(started) < 2 {
+		test.Fatalf("inbox --follow started %d times", len(started))
+	}
+	var each string
+	for _, each = range started {
+		var process int
+		var err error
+		if process, err = strconv.Atoi(each); err != nil {
+			test.Fatal(err)
+		}
+		if syscall.Kill(process, 0) == nil {
+			test.Errorf("inbox --follow %d is left running, or never waited for", process)
+		}
+	}
+}
+
+// TestALineTooLongToReadStopsTheInboxAndIsNeverSkipped follows an inbox
+// whose second line is past largestLine: the command is stopped and
+// waited for, the line reported each time it is met, and the event after
+// it never given, as the done position cannot pass the line.
+func TestALineTooLongToReadStopsTheInboxAndIsNeverSkipped(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
+	var events string = filepath.Join(test.TempDir(), "events")
+	var long string = `{"id":4,"type":"message","text":"` + strings.Repeat("x", largestLine) + `"}`
+	var err error = os.WriteFile(events, []byte(`{"id":3,"type":"contact_removed","contact":"p"}
+`+long+`
+{"id":5,"type":"contact_removed","contact":"q"}
+`), 0o600)
+	if err != nil {
+		test.Fatal(err)
+	}
+	test.Setenv("STAND_IN_EVENTS", events)
+	var followContext context.Context
+	var cancel context.CancelFunc
+	followContext, cancel = context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var received []int64
+	var handle func(InboxEvent) = func(event InboxEvent) {
+		received = append(received, event.Identifier)
+	}
+	var problems []error
+	var report func(error) = func(problem error) {
+		problems = append(problems, problem)
+		if len(problems) == 2 {
+			cancel()
+		}
+	}
+	commandLine.restartDelay = time.Millisecond
+	commandLine.FollowEvents(followContext, handle, report)
+	if len(problems) != 2 || !strings.Contains(problems[0].Error(), "too long") {
+		test.Fatalf("problems %v", problems)
+	}
+	var each int64
+	for _, each = range received {
+		if each != 3 {
+			test.Fatalf("a line past the long one was given: %v", received)
+		}
+	}
+	everyInboxEnded(test)
 }

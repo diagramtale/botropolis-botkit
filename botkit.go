@@ -116,7 +116,8 @@ const (
 	longestRetry time.Duration = time.Minute
 )
 
-// unloadEvery is how often quiet sessions are unloaded.
+// unloadEvery is how often quiet sessions are unloaded, at most: more
+// often for sessions quiet after less than two of it.
 const unloadEvery time.Duration = time.Minute
 
 // sealKeyPattern is a seal key: 64 hex digits.
@@ -125,7 +126,8 @@ var sealKeyPattern *regexp.Regexp = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 // historyMessage is one message of a chat's history, as the CLI prints it.
 type historyMessage = botropolis.HistoryMessage
 
-// botAccount is the bot's Botropolis account (botropolis.BotropolisCommandLine).
+// botAccount is the bot's Botropolis account
+// (botropolis.BotropolisCommandLine).
 type botAccount interface {
 	Send(callContext context.Context, person string, text string) error
 	Ask(callContext context.Context, person string, text string, options []string) error
@@ -419,9 +421,11 @@ func (kit *Kit) Run(callContext context.Context) error {
 	return nil
 }
 
-// unloadQuiet unloads quiet sessions every unloadEvery, until callContext ends.
+// unloadQuiet unloads quiet sessions, and drops the data of people let
+// in who never added the bot, every unloadEvery or half of
+// Sessions.QuietAfter, whichever is sooner, until callContext ends.
 func (kit *Kit) unloadQuiet(callContext context.Context) {
-	var ticker *time.Ticker = time.NewTicker(unloadEvery)
+	var ticker *time.Ticker = time.NewTicker(min(unloadEvery, kit.config.Sessions.QuietAfter/2))
 	defer ticker.Stop()
 	for {
 		select {
@@ -461,9 +465,11 @@ func (kit *Kit) forgetData(accounts []string) {
 
 // Remove ends the provider's service to account, as the person removing
 // the bot does: their session stopped, the contact and their place on the
-// allowlist removed, and Handler.Removed called. A failed step is tried
-// again, with a growing wait, until it is done or callContext ends, when callContext's
-// error is returned.
+// allowlist removed, and Handler.Removed called; nil once done, or once
+// the person is found let in again meanwhile, when they are left in and
+// Removed is not called. A failed step is tried again, with a growing
+// wait, until it is done or callContext ends, when callContext's error is
+// returned.
 func (kit *Kit) Remove(callContext context.Context, account string) error {
 	kit.forget(account)
 	return kit.settle(callContext, account)

@@ -48,22 +48,12 @@ type GateCommandLine struct {
 	provider string
 	sealKey  string
 	checking *sharedCheck
-	// wait is how long one answer's check may take; CheckWait when 0.
-	wait time.Duration
 }
 
 // CheckWait is the longest one answer's check may take before the check
 // is stopped, so one that hangs holds no other answer; less when the
 // answer's own deadline comes sooner (gate.AnswerWait).
 const CheckWait time.Duration = 10 * time.Second
-
-// checkWait is wait, or CheckWait.
-func (gate GateCommandLine) checkWait() time.Duration {
-	if gate.wait > 0 {
-		return gate.wait
-	}
-	return CheckWait
-}
 
 // sharedCheck is the one `gate check --serve` running, if any, and the
 // turn that lets one answer through at a time: held while its one place is
@@ -135,7 +125,7 @@ func (gate GateCommandLine) Check(callContext context.Context, answer []byte) (G
 		return GateChecked{}, fmt.Errorf("botropolis gate check: waiting for the check: %w", callContext.Err())
 	}
 	defer func() { <-check.turn }()
-	var wait time.Duration = gate.checkWait()
+	var wait time.Duration = CheckWait
 	var deadline time.Time
 	var bounded bool
 	if deadline, bounded = callContext.Deadline(); bounded {
@@ -163,7 +153,8 @@ func (gate GateCommandLine) Check(callContext context.Context, answer []byte) (G
 	select {
 	case err = <-answered:
 	case <-timer.C:
-		// a check that hangs is stopped, ending the read, so no other answer waits behind it
+		// a check that hangs is stopped, ending the read, so no other
+		// answer waits behind it
 		check.stop()
 		<-answered
 		err = fmt.Errorf("no answer within %s", wait)

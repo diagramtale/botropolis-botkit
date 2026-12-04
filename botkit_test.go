@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/diagramtale/botropolis-botkit/internal/botropolis"
+	"github.com/diagramtale/botropolis-botkit/internal/providerdata"
 )
 
 // passing is a gate whose every answer passes for person, having
@@ -225,7 +226,7 @@ func TestPastTheCapANewPersonIsToldTheBotIsBusy(test *testing.T) {
 }
 
 // TestAQuietSessionIsUnloadedAndLoadsAgainWithItsData lets alice's
-// session go quiet: it is unloaded, her data forgotten, and her next
+// session go quiet: Run unloads it, her data forgotten, and her next
 // message loads it again with her data read from her chat.
 func TestAQuietSessionIsUnloadedAndLoadsAgainWithItsData(test *testing.T) {
 	var bot *account = newAccount()
@@ -234,13 +235,17 @@ func TestAQuietSessionIsUnloadedAndLoadsAgainWithItsData(test *testing.T) {
 	var run running = start(test, bot, handler, passing(alice), Config{Sessions: SessionConfig{QuietAfter: time.Millisecond}})
 	bot.give(message(alice, "a1"))
 	eventually(test, "the first done", func() bool { return bot.donePosition() == 1 })
-	time.Sleep(5 * time.Millisecond)
-	var unloaded []string = run.kit.sessions.UnloadQuiet()
-	if !slices.Equal(unloaded, []string{alice}) {
-		test.Fatalf("unloaded %v", unloaded)
+	var forgotten func() bool = func() bool {
+		run.kit.lock.Lock()
+		defer run.kit.lock.Unlock()
+		var have bool
+		_, have = run.kit.data[alice]
+		return !have
 	}
-	run.kit.forgetData(unloaded)
+	eventually(test, "her session unloaded and her data forgotten, as Run does", forgotten)
+	bot.lock.Lock()
 	bot.traces[alice] = append(bot.traces[alice], dataTracePrefix+`{"user":10}`)
+	bot.lock.Unlock()
 	bot.give(message(alice, "a2"))
 	eventually(test, "the second done", func() bool { return bot.donePosition() == 2 })
 	var got []call = handler.callsOf("Messages")
@@ -628,7 +633,7 @@ func TestACacheInAGroupIsIgnored(test *testing.T) {
 
 // TestValidatesDataMustBeJSONThatFitsTheCache has Validate return Data
 // that is not JSON, longer than LargestData, or within it but too large
-// once sealed: each is the provider's error, a 429, the person not let in;
+// once sealed: each is the provider's error, a 503, the person not let in;
 // Data that fits lets them in.
 func TestValidatesDataMustBeJSONThatFitsTheCache(test *testing.T) {
 	var quoted string = `"` + strings.Repeat(`\"`, (LargestData-2)/2) + `"`
@@ -641,7 +646,7 @@ func TestValidatesDataMustBeJSONThatFitsTheCache(test *testing.T) {
 		var run running = start(test, bot, handler, passing(alice), Config{})
 		var recorder *httptest.ResponseRecorder = httptest.NewRecorder()
 		run.kit.GateHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/answer", bytes.NewBufferString(`{"signed":"answer"}`)))
-		if recorder.Code != http.StatusTooManyRequests || bot.allowed(alice) {
+		if recorder.Code != http.StatusServiceUnavailable || bot.allowed(alice) {
 			test.Errorf("Data of %d bytes: %d, allowed %v", len(data), recorder.Code, bot.allowed(alice))
 		}
 	}
@@ -693,25 +698,97 @@ func TestKeepingOrReadingDataIsTriedAgainUntilItIsDone(test *testing.T) {
 }
 
 // TestPeopleWhoNeverAddTheBotAreForgottenAfterAnHour lets alice in and
-// drops what is held of the people let in an hour ago or more: hers
-// stays until her hour is up.
+// has bob's app hand back his cache: what is held of each stays until
+// their hour is up, counted from the pass or the cache's arrival; then
+// Run drops it by itself.
 func TestPeopleWhoNeverAddTheBotAreForgottenAfterAnHour(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{Sessions: SessionConfig{QuietAfter: 20 * time.Millisecond}})
+	answer(test, run.kit)
+	var cache json.RawMessage
+	var err error
+	if cache, err = run.kit.sealer.Seal(bob, json.RawMessage(`{"user":7}`)); err != nil {
+		test.Fatal(err)
+	}
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventMessage, From: bob, Conversation: bob, MessageType: botropolis.MessageTrace, Text: providerdata.TracePrefix + string(cache)})
+	eventually(test, "bob's cache done", func() bool { return bot.donePosition() == 1 })
+	var held func() int = func() int {
+		run.kit.lock.Lock()
+		defer run.kit.lock.Unlock()
+		return len(run.kit.pending)
+	}
+	run.kit.dropExpired(time.Now().Add(59 * time.Minute))
+	if held() != 2 {
+		test.Fatalf("dropped before their hour: %d held", held())
+	}
+	run.kit.dropExpired(time.Now().Add(61 * time.Minute))
+	if held() != 0 {
+		test.Errorf("kept past their hour: %d held", held())
+	}
+	answer(test, run.kit)
+	run.kit.lock.Lock()
+	var hers waiting = run.kit.pending[alice]
+	hers.since = hers.since.Add(-2 * time.Hour)
+	run.kit.pending[alice] = hers
+	run.kit.lock.Unlock()
+	eventually(test, "Run dropping what is held past the hour", func() bool { return held() == 0 })
+}
+
+// TestCapabilityAnswersCountTowardThePersonsMinute has alice's app send
+// four capability answers with a cap of two a minute: two reach her
+// session, the rest are left, each event still done.
+func TestCapabilityAnswersCountTowardThePersonsMinute(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	start(test, bot, handler, passing(alice), Config{Limits: LimitConfig{MessagesPerMinute: 2}})
+	var round int
+	for round = 0; round < 4; round++ {
+		bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: alice, Conversation: alice, Request: "r", Output: json.RawMessage(`{}`)})
+	}
+	eventually(test, "all done", func() bool { return bot.donePosition() == 4 })
+	var reached int
+	var each call
+	for _, each = range handler.callsOf("Messages") {
+		reached += len(each.texts)
+	}
+	if reached != 2 {
+		test.Errorf("%d capability answers reached her session of 4, past a cap of 2", reached)
+	}
+}
+
+// TestTheHandlerIsNeverCalledWithoutTheData has alice's data never
+// readable as she adds the bot, then the run end: Admitted is never
+// called, with no data or any, and her event is not done, so a restart
+// reads it again.
+func TestTheHandlerIsNeverCalledWithoutTheData(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	bot.fail("read trace", 1_000_000)
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
+	eventually(test, "the read tried again", func() bool { return bot.triesOf("read trace") >= 2 })
+	run.end()
+	if len(handler.callsOf("Admitted")) != 0 || bot.donePosition() != 0 {
+		test.Errorf("Admitted %+v, done at %d", handler.callsOf("Admitted"), bot.donePosition())
+	}
+}
+
+// TestAFailingWriteWaitsLongerEachTime has alice's data trace's write
+// fail three times, the first wait 20 ms: the waits double, 20, 40 and
+// 80 ms, before Admitted gets her data.
+func TestAFailingWriteWaitsLongerEachTime(test *testing.T) {
 	var bot *account = newAccount()
 	var handler *provider = newProvider()
 	var run running = start(test, bot, handler, passing(alice), Config{})
 	answer(test, run.kit)
-	run.kit.dropExpired(time.Now().Add(59 * time.Minute))
-	run.kit.lock.Lock()
-	var held int = len(run.kit.pending)
-	run.kit.lock.Unlock()
-	if held != 1 {
-		test.Fatalf("dropped before her hour: %d held", held)
-	}
-	run.kit.dropExpired(time.Now().Add(61 * time.Minute))
-	run.kit.lock.Lock()
-	held = len(run.kit.pending)
-	run.kit.lock.Unlock()
-	if held != 0 {
-		test.Errorf("kept past her hour: %d held", held)
+	run.kit.retry = 20 * time.Millisecond
+	bot.fail("send trace", 3)
+	var started time.Time = time.Now()
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
+	eventually(test, "Admitted", func() bool { return len(handler.callsOf("Admitted")) == 1 })
+	var waited time.Duration = time.Since(started)
+	if waited < 140*time.Millisecond {
+		test.Errorf("Admitted after %s: the waits did not grow", waited)
 	}
 }

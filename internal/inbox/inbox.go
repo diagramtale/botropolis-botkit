@@ -1,13 +1,13 @@
 // The done position: moved past an event only once it, and every event
 // before it, is handled.
 
-// Package inbox keeps the bot's done position (docs/botkit-design.md §3, Account
-// isolation): Botropolis keeps it, and `inbox --follow` starts after it on
-// a restart, so it moves past an event only once that event and every one
-// before it is handled, and a restart reads again what was not. An event
-// begun already, or behind the done position, is passed over when `inbox
-// --follow` gives it again. No lock is held while `done` runs: it only
-// moves forward, so two given out of order leave the later.
+// Package inbox keeps the bot's done position (docs/botkit-design.md §3,
+// Account isolation): Botropolis keeps it, and `inbox --follow` starts
+// after it on a restart, so it moves past an event only once that event
+// and every one before it is handled, and a restart reads again what was
+// not. An event begun already, or behind the done position, is passed
+// over when `inbox --follow` gives it again. No lock is held while `done`
+// runs: it only moves forward, so two given out of order leave the later.
 package inbox
 
 import (

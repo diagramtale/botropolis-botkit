@@ -83,9 +83,11 @@ func (commandLine BotropolisCommandLine) KeepOnline(runningContext context.Conte
 
 // FollowEvents runs `inbox --follow` until runningContext ends, handing
 // each event to handle, and starting it again after RestartDelay whenever
-// it ends; report hears why. A line that is not an event ends it too,
+// it ends; report hears why. A line that is not an event, or one longer
+// than largestLine, ends it too, the command stopped and waited for,
 // never skipped: `inbox --follow` starts again after the done position,
-// which it cannot have passed, so no event is lost to a line misread.
+// which it cannot have passed, so no event is lost to a line misread; a
+// line too long is reported each time it is met.
 func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Context, handle func(InboxEvent), report func(error)) {
 	var runInbox func() error = func() error {
 		var command *exec.Cmd = commandLine.command(runningContext, "inbox", "--follow")
@@ -97,17 +99,23 @@ func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Con
 		if err = command.Start(); err != nil {
 			return err
 		}
+		var stopFor func(cause error) error = func(cause error) error {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+			return cause
+		}
 		var lines *bufio.Scanner = bufio.NewScanner(output)
 		lines.Buffer(make([]byte, 64<<10), largestLine)
 		for lines.Scan() {
 			var event InboxEvent
 			var decodeFailure error
 			if event, decodeFailure = DecodeInboxEvent(lines.Bytes()); decodeFailure != nil {
-				_ = command.Process.Kill()
-				_ = command.Wait()
-				return decodeFailure
+				return stopFor(decodeFailure)
 			}
 			handle(event)
+		}
+		if err = lines.Err(); err != nil {
+			return stopFor(fmt.Errorf("reading the inbox: %w", err))
 		}
 		return command.Wait()
 	}

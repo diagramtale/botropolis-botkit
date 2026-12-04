@@ -65,7 +65,8 @@ func (commandLine BotropolisCommandLine) run(runContext context.Context, input [
 	return commandLine.runWith(runContext, nil, input, private, arguments...)
 }
 
-// runWith is run, with more of the environment: a secret one command alone needs.
+// runWith is run, with more of the environment: a secret one command
+// alone needs.
 func (commandLine BotropolisCommandLine) runWith(runContext context.Context, environment []string, input []byte, private bool, arguments ...string) ([]byte, error) {
 	var bounded context.Context
 	var cancel context.CancelFunc

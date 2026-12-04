@@ -1,10 +1,10 @@
-// botkit's limits, kept in memory: the hourly cap on
-// people let through the gate, a few challenges a minute per account, and
-// a person's messages a minute.
+// botkit's limits, kept in memory: the hourly cap on people let through
+// the gate, a few challenges a minute per account, and a person's
+// messages a minute.
 
 // Package limits holds gating's and isolation's limits in memory only
-// (docs/botkit-design.md §The four parts): nothing about a person is written; a
-// restart forgets them.
+// (docs/botkit-design.md §The four parts): nothing about a person is
+// written; a restart forgets them.
 package limits
 
 import (
@@ -20,16 +20,23 @@ type Limits struct {
 	overall       int
 	messages      int
 	clock         func() time.Time
-	passes        []time.Time
+	passes        []Place
+	placesTaken   uint64
 	challenges    []time.Time
 	challengesFor map[string][]time.Time
 	messagesFor   map[string][]time.Time
 }
 
+// Place is one of the hourly cap's places, as TakePass took it.
+type Place struct {
+	at     time.Time
+	number uint64
+}
+
 // NewLimits returns limits of hourlyPasses new people let through an
-// hour, overall; perMinute challenges a minute for one account; overall challenges a minute for everyone together, as the
-// account a challenge names is the asker's to choose; and messages a
-// minute from one person.
+// hour, overall; perMinute challenges a minute for one account; overall
+// challenges a minute for everyone together, as the account a challenge
+// names is the asker's to choose; and messages a minute from one person.
 func NewLimits(hourlyPasses int, perMinute int, overall int, messages int) *Limits {
 	return &Limits{hourlyPasses: hourlyPasses, perMinute: perMinute, overall: overall, messages: messages, clock: time.Now, challengesFor: map[string][]time.Time{}, messagesFor: map[string][]time.Time{}}
 }
@@ -105,28 +112,43 @@ func forgetIdle(counted map[string][]time.Time, now time.Time) {
 	}
 }
 
-// TakePass takes one of the hourly cap's places for a new person, in one
-// step, so answers checked at once never let more through than the cap;
-// whether there was one. A place taken for an answer that then does not
-// let its person in is given back with GiveBackPass.
-func (limits *Limits) TakePass() bool {
+// TakePass takes one of the hourly cap's places for a new person, in
+// one step, so answers checked at once never take more than the cap: the
+// place, and whether there was one. A place whose answer let its person
+// in is kept for the hour; one that let no one in is given back with
+// GiveBackPass.
+func (limits *Limits) TakePass() (Place, bool) {
 	limits.lock.Lock()
 	defer limits.lock.Unlock()
 	var now time.Time = limits.clock()
-	limits.passes = within(limits.passes, now.Add(-time.Hour))
-	if len(limits.passes) >= limits.hourlyPasses {
-		return false
+	var kept []Place
+	var each Place
+	for _, each = range limits.passes {
+		if each.at.After(now.Add(-time.Hour)) {
+			kept = append(kept, each)
+		}
 	}
-	limits.passes = append(limits.passes, now)
-	return true
+	limits.passes = kept
+	if len(limits.passes) >= limits.hourlyPasses {
+		return Place{}, false
+	}
+	limits.placesTaken++
+	var place Place = Place{at: now, number: limits.placesTaken}
+	limits.passes = append(limits.passes, place)
+	return place, true
 }
 
-// GiveBackPass gives back the latest place TakePass took: its answer let
-// no one in.
-func (limits *Limits) GiveBackPass() {
+// GiveBackPass gives back place, as TakePass took it: its answer let no
+// one in.
+func (limits *Limits) GiveBackPass(place Place) {
 	limits.lock.Lock()
 	defer limits.lock.Unlock()
-	if len(limits.passes) > 0 {
-		limits.passes = limits.passes[:len(limits.passes)-1]
+	var kept []Place
+	var each Place
+	for _, each = range limits.passes {
+		if each != place {
+			kept = append(kept, each)
+		}
 	}
+	limits.passes = kept
 }

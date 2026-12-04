@@ -327,8 +327,8 @@ func (kit *Kit) forget(account string) {
 
 // settle removes the person from the bot's contacts and allowlist, unless
 // they were let in again meanwhile, then calls Handler.Removed; a failed
-// step is tried again after a growing wait, until all is done (nil) or callContext
-// ends (its error).
+// step is tried again after a growing wait, until all is done (nil) or
+// callContext ends (its error).
 func (kit *Kit) settle(callContext context.Context, account string) error {
 	var wait time.Duration = kit.retry
 	var removed bool

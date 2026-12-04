@@ -2,13 +2,13 @@
 // pass, for the app to keep and hand back to the bot.
 
 // Package providerdata seals and opens the bot provider data cache
-// (docs/botkit-design.md §Decided, *The bot provider data cache*). botkit seals a
-// person's Data, bound to their account and an expiry, with an HMAC-SHA-256
-// under a key derived from the gate's seal key; the pass carries it as
-// `provider_data`; the app keeps it, opaque, and right after adding the
-// bot sends it back as a hidden trace, its text TracePrefix and the
-// cache's JSON. Open refuses a cache whose seal, account or expiry does
-// not hold.
+// (docs/botkit-design.md §Decided, *The bot provider data cache*). botkit
+// seals a person's Data, bound to their account and an expiry, with an
+// HMAC-SHA-256 under a key derived from the gate's seal key; the pass
+// carries it as `provider_data`; the app keeps it, opaque, and right
+// after adding the bot sends it back as a hidden trace, its text
+// TracePrefix and the cache's JSON. Open refuses a cache whose seal,
+// account or expiry does not hold.
 package providerdata
 
 import (

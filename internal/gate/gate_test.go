@@ -267,7 +267,7 @@ func TestTheLimitsAreKept(test *testing.T) {
 // TestAPlaceIsGivenBackWhenNoOneIsLetIn has a cap of one an hour: the
 // provider refusing, then failing, then the admission failing each give
 // the place back, so the next valid answer still passes; the provider's
-// failure is a 429, the person neither let in nor sent back to the pages.
+// failure is a 503, the person neither let in nor sent back to the pages.
 func TestAPlaceIsGivenBackWhenNoOneIsLetIn(test *testing.T) {
 	var made fixture = newFixture("https://provider.test/start", 1, 10)
 	var status int
@@ -276,7 +276,7 @@ func TestAPlaceIsGivenBackWhenNoOneIsLetIn(test *testing.T) {
 		test.Fatalf("refused by the provider: %d %s", status, said)
 	}
 	made.judge.failure = errors.New("the provider's database is down")
-	if status, _ = made.post(test, "/answer", `{"gathered":{"ok":true}}`); status != http.StatusTooManyRequests {
+	if status, _ = made.post(test, "/answer", `{"gathered":{"ok":true}}`); status != http.StatusServiceUnavailable {
 		test.Errorf("the provider failing: %d", status)
 	}
 	made.judge.failure = nil

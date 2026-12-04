@@ -206,14 +206,14 @@ func TestNoNameIsALetterOrAnAbbreviation(test *testing.T) {
 	}
 }
 
-// packageOrder reads internal/README.md's package table, in its order.
+// packageOrder reads internal/README.md's list of packages, in its order.
 func packageOrder(test *testing.T) []string {
 	var read []byte
 	var err error
 	if read, err = os.ReadFile("internal/README.md"); err != nil {
 		test.Fatal(err)
 	}
-	var row *regexp.Regexp = regexp.MustCompile("(?m)^\\| `([a-z]+)`")
+	var row *regexp.Regexp = regexp.MustCompile("(?m)^- \\*\\*`([a-z]+)`")
 	var order []string
 	var match []string
 	for _, match = range row.FindAllStringSubmatch(string(read), -1) {

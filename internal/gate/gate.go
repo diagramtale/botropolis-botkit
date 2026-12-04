@@ -11,8 +11,9 @@
 // gave it back, signed by the account. Both valid: the person is let in,
 // answering {"passed": true, "bot", "contacts", "bundle": null}. Either
 // not: {"passed": false}, its reason never said, which sends the app back
-// to the pages with a fresh challenge. Status 429 is the limits'. Nothing
-// about the person is logged but their account ID and the outcome.
+// to the pages with a fresh challenge. Status 429 is the limits'; 503,
+// the provider's Validator or the admission failing. Nothing about the
+// person is logged but their account ID and the outcome.
 package gate
 
 import (
@@ -26,6 +27,7 @@ import (
 	"time"
 
 	"github.com/diagramtale/botropolis-botkit/internal/botropolis"
+	"github.com/diagramtale/botropolis-botkit/internal/limits"
 )
 
 // largestChallengeRequest and largestAnswer are the most of a request's
@@ -79,8 +81,8 @@ type Admitter func(callContext context.Context, account string, data json.RawMes
 // Limits are the gate's caps (limits.Limits).
 type Limits interface {
 	MayChallenge(account string) bool
-	TakePass() bool
-	GiveBackPass()
+	TakePass() (limits.Place, bool)
+	GiveBackPass(place limits.Place)
 }
 
 // Gate serves the two requests.
@@ -152,7 +154,9 @@ func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, refused)
 		return
 	}
-	if !gate.Limits.TakePass() {
+	var place limits.Place
+	var room bool
+	if place, room = gate.Limits.TakePass(); !room {
 		http.Error(writer, "too many at once", http.StatusTooManyRequests)
 		return
 	}
@@ -160,13 +164,13 @@ func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
 	if gate.Pages != "" {
 		var let bool
 		if let, data, err = gate.Validate(bounded, checked.Account, checked.Gathered); err != nil {
-			gate.Limits.GiveBackPass()
+			gate.Limits.GiveBackPass(place)
 			gate.Log.Error("the provider's validation failed", "account", checked.Account, "error", err.Error())
-			http.Error(writer, "too many at once", http.StatusTooManyRequests)
+			http.Error(writer, "the provider could not judge the answer", http.StatusServiceUnavailable)
 			return
 		}
 		if !let {
-			gate.Limits.GiveBackPass()
+			gate.Limits.GiveBackPass(place)
 			gate.Log.Info("the provider did not let a person in", "account", checked.Account)
 			writeJSON(writer, refused)
 			return
@@ -174,7 +178,7 @@ func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
 	}
 	var pass Pass
 	if pass, err = gate.Admitter(bounded, checked.Account, data); err != nil {
-		gate.Limits.GiveBackPass()
+		gate.Limits.GiveBackPass(place)
 		gate.Log.Error("letting a person in failed", "account", checked.Account, "error", err.Error())
 		http.Error(writer, "not let in now", http.StatusServiceUnavailable)
 		return

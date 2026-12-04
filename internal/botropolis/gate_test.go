@@ -89,16 +89,19 @@ func TestAnswersGoThroughOneCheckOneLineEach(test *testing.T) {
 }
 
 // TestACheckThatHangsIsStoppedAndHoldsNoOtherAnswer has the check never
-// answer: the answer fails within the wait, and the next answer starts a
-// fresh check, answered.
+// answer: the answer fails within its deadline, and the next answer
+// starts a fresh check, answered.
 func TestACheckThatHangsIsStoppedAndHoldsNoOtherAnswer(test *testing.T) {
 	var gate GateCommandLine = NewGateCommandLine(standIn(test), "https://example.test/gate", sealKey)
-	gate.wait = 300 * time.Millisecond
 	defer gate.Stop()
 	test.Setenv("STAND_IN_CHECK_HANGS", "1")
 	var started time.Time = time.Now()
+	var hanging context.Context
+	var stopHanging context.CancelFunc
+	hanging, stopHanging = context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer stopHanging()
 	var err error
-	if _, err = gate.Check(context.Background(), []byte(`{"answer": 1}`)); err == nil {
+	if _, err = gate.Check(hanging, []byte(`{"answer": 1}`)); err == nil {
 		test.Fatal("a check that hangs answered")
 	}
 	var waited time.Duration = time.Since(started)
@@ -119,16 +122,19 @@ func TestACheckThatHangsIsStoppedAndHoldsNoOtherAnswer(test *testing.T) {
 
 // TestAnAnswerWaitsForTheCheckNoLongerThanItsDeadline holds the check on
 // one answer that hangs: a second answer, behind it, fails once its own
-// deadline passes, not when the first one's wait does.
+// deadline passes, not when the first one's does.
 func TestAnAnswerWaitsForTheCheckNoLongerThanItsDeadline(test *testing.T) {
 	var gate GateCommandLine = NewGateCommandLine(standIn(test), "https://example.test/gate", sealKey)
-	gate.wait = 3 * time.Second
 	defer gate.Stop()
 	test.Setenv("STAND_IN_CHECK_HANGS", "1")
 	var first chan error = make(chan error, 1)
 	var checkFirst func() = func() {
+		var firstContext context.Context
+		var cancelFirst context.CancelFunc
+		firstContext, cancelFirst = context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancelFirst()
 		var err error
-		_, err = gate.Check(context.Background(), []byte(`{"answer": 1}`))
+		_, err = gate.Check(firstContext, []byte(`{"answer": 1}`))
 		first <- err
 	}
 	go checkFirst()

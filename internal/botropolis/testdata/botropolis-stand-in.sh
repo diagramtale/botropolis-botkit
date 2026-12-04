@@ -5,7 +5,8 @@
 # followed by a line `--`; and its environment in `environment`, after a
 # line `== <arguments>`.
 #   capabilities call ... <capability> ...  prints {"request":"request-<capability>"}
-#   inbox --follow                          prints $STAND_IN_EVENTS (a file), then waits,
+#   inbox --follow                          records its process ID in `inbox-processes`,
+#                                           prints $STAND_IN_EVENTS (a file), then waits,
 #                                           or ends at once with $STAND_IN_INBOX_ENDS set; with
 #                                           $STAND_IN_EVENTS_AFTER set, only once that file is there
 #   listen                                  waits, or ends at once with $STAND_IN_LISTEN_ENDS set
@@ -48,6 +49,7 @@ case "$1" in
     if [ -n "$STAND_IN_EVENTS_AFTER" ]; then
       while [ ! -e "$STAND_IN_EVENTS_AFTER" ]; do sleep 0.05; done
     fi
+    echo $$ >> "$records/inbox-processes"
     cat "$STAND_IN_EVENTS"; [ -n "$STAND_IN_INBOX_ENDS" ] && exit 1; exec sleep 600 ;;
   listen) [ -n "$STAND_IN_LISTEN_ENDS" ] && exit 1; exec sleep 600 ;;
   id) echo "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;

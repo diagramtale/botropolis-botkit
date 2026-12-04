@@ -22,11 +22,15 @@ type marks struct {
 	tries    int
 }
 
-// Done records eventNumber, unless the try is to fail.
-func (recorded *marks) Done(_ context.Context, eventNumber int64) error {
+// Done records eventNumber, unless the try is to fail, or its context has
+// ended, as the CLI's command would be stopped.
+func (recorded *marks) Done(callContext context.Context, eventNumber int64) error {
 	recorded.lock.Lock()
 	defer recorded.lock.Unlock()
 	recorded.tries++
+	if callContext.Err() != nil {
+		return callContext.Err()
+	}
 	if recorded.failures > 0 {
 		recorded.failures--
 		return errors.New("done failed")
@@ -100,5 +104,22 @@ func TestAFailedDoneIsTriedAgainUntilItIsDone(test *testing.T) {
 	ledger.Finish(ending, 2)
 	if ledger.done != 1 || ledger.Begin(2) {
 		test.Errorf("the run ended: the done position %d, event 2 begun again", ledger.done)
+	}
+}
+
+// TestAnEventHandledAsTheRunEndsIsStillMarkedDone finishes an event
+// with the run's context ended, as a session stopped mid-batch does: its
+// done position is still written, so a restart does not give it again.
+func TestAnEventHandledAsTheRunEndsIsStillMarkedDone(test *testing.T) {
+	var recorded *marks = &marks{}
+	var ledger *Ledger = NewLedger(recorded, quiet())
+	ledger.Begin(1)
+	var ended context.Context
+	var end context.CancelFunc
+	ended, end = context.WithCancel(context.Background())
+	end()
+	ledger.Finish(ended, 1)
+	if len(recorded.given) != 1 || recorded.given[0] != 1 {
+		test.Errorf("the done position: %v", recorded.given)
 	}
 }

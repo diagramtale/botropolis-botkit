@@ -5,10 +5,9 @@ criteria. Its parts and how they talk: [`architecture.md`](architecture.md);
 using it: the root [`README.md`](../README.md).
 
 Decisions below are the requester's, quoted where they were given in
-their own words. The design under **Approved design** was proposed by
-onboarding-bot-100 and approved by the requester on 2026-12-03
-(answering "What do you think of the design now?" with *"Approve the
-design"*); what is under **Open** is not yet settled.
+their own words. The design under **Approved design** is the
+requester's, but where it is marked **Proposed**; what is under **Open**
+is not yet settled.
 
 The requester's ask: *"analyse onboarding bot repo and refactor it. It
 needs to access freechat repo as well"*, for third-party bot providers.
@@ -40,10 +39,10 @@ All by the requester, 2026-12-03, unless dated otherwise.
   over an HTTP runtime calling the provider's webhook.
 - **It lives in a repository of its own,
   `github.com/diagramtale/botropolis-botkit`.** Picked *"A new
-  repository of its own"*, then the name *"botkit"*; the
-  requester created the repository as
-  `https://github.com/diagramtale/botropolis-botkit.git` on 2026-12-03, so
-  that is its module path, and the SDK is still called botkit. The
+  repository of its own"*, then the name *"botkit"*; the requester
+  created the repository as
+  `https://github.com/diagramtale/botropolis-botkit.git` on 2026-12-03,
+  so that is its module path, and the SDK is still called botkit. The
   onboarding bot becomes its first user.
 - **What botkit is: four generic parts, nothing provider-specific.**
   *"botkit doesn't provide anything for signup. Signup is just an example
@@ -198,7 +197,10 @@ What it is: everything between "both valid" and the first message.
   `Data()`. The provider keys its own records by the account ID
   `Validate` was given, the one `Removed` names.
 - `kit.Run(ctx)`: makes or finds the bot's account and profile, and keeps
-  it online (`listen`).
+  it online (`listen`). A `listen` or `inbox --follow` that ends is
+  started again after 5 seconds, each end logged at Error to
+  `Config.Log`, botkit's one way to tell the provider of a failure it
+  recovers from itself.
 - Once the person's app has added the bot, botkit makes their session and
   calls `Admitted`, where the provider greets them.
 
@@ -253,8 +255,9 @@ type Handler interface {
   called; never is the `Handler` called with the data missing.
 - No event is lost: the done position moves past an event only once it
   is handled (a failed move tried again), and an inbox line botkit
-  cannot read ends `inbox --follow`, which starts again after the done
-  position, rather than being skipped.
+  cannot read, or one past 16 MiB, ends `inbox --follow`, which starts
+  again after the done position, rather than being skipped. Such a line
+  holds the inbox where it is, and botkit reports it each time it is met.
 - Tested: two people writing at once, each session sees only its own
   messages and history, and model output naming another account cannot
   send to it.
@@ -325,13 +328,18 @@ go kit.Run(ctx)
 err = kit.Remove(ctx, account)
 ```
 
-`Profile`, `CLI`, `Password`, `Gate` and `SealKey` are required; the rest
-take their defaults when left out. `Remove` returns nil only once the
-person is removed and `Removed` has returned nil; it returns `ctx`'s
-error when `ctx` ends first, as when the provider's process stops, and
-the provider calls it again, as `Removed` is safe to repeat: a contact
-already gone counts as removed. The API has no other call taking an
-account ID.
+**Proposed** by onboarding-bot-100 (2026-12-04), not yet answered by
+the requester: the `Password` and `Gate` fields, mounting `GateHandler`
+with `http.StripPrefix`, and `Remove`'s contract below.
+
+`Profile`, `CLI`, `Password`, `Gate` and `SealKey` are required; the
+rest take their defaults when left out. `Remove` returns nil once the
+person is removed and `Removed` has returned nil, or once botkit finds
+them let in again during the removal, when they are left in and
+`Removed` is not called. It returns `ctx`'s error when `ctx` ends first,
+as when the provider's process stops, and the provider calls it again,
+as `Removed` is safe to repeat: a contact already gone counts as
+removed. The API has no other call taking an account ID.
 
 ### The gate's page step (freechat)
 
@@ -397,10 +405,9 @@ welcome model judge it, returning what the welcome learned as
 6. freechat: the app opens a challenge's pages in the gate flow, signs
    what they gathered with the proof as one answer, adds the bot and
    opens its chat on the pass, and goes back to the pages on a refusal;
-   with no pages, it answers straight away; covered by tests in
-   the app and the CLI (`gate challenge`, `gate check`, `gate answer`
-   carrying the gathered information), its screen approved before it is
-   built.
+   with no pages, it answers straight away; covered by tests in the app
+   and the CLI (`gate challenge`, `gate check`, `gate answer` carrying
+   the gathered information), its screen approved before it is built.
 7. onboarding-bot imports botkit and no longer has `internal/bot`,
    `internal/harness`, `internal/limits` or the generic half of
    `internal/gate`; `make check` passes, `structure_test.go` included.
