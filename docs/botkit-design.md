@@ -416,9 +416,11 @@ welcome model judge it, returning what the welcome learned as
    what they gathered with the proof as one answer, adds the bot and
    opens its chat on the pass, and goes back to the pages on a refusal;
    with no pages, it answers straight away; covered by tests in
-   the app and the CLI (`gate challenge`, `gate check`, `gate answer`
-   carrying the gathered information), its screen approved before it is
-   built.
+   the app and the CLI (`gate challenge --pages`, and `gate check`
+   giving back the gathered information the app signed; `gate answer`
+   signs none, the requester, 2026-12-04, asked whether bot programs
+   might sign it from a file: *"Remove it"*), its screen approved before
+   it is built.
 7. onboarding-bot imports botkit and no longer has `internal/bot`,
    `internal/harness`, `internal/limits` or the generic half of
    `internal/gate`; `make check` passes, `structure_test.go` included.
@@ -440,6 +442,21 @@ welcome model judge it, returning what the welcome learned as
     lists every cache (bot, provider, size, when it is deleted), deletes
     one, and clears all, each after a confirmation; removing the bot
     deletes its cache; covered by tests in the app and the CLI.
+11. **Proposed**, put to the requester: `docs/bot-developer-guide.html`
+    in botkit, a provider's guide to the flow and the SDK, asked for by
+    the requester (2026-12-04): *"let's add a
+    docs/bot-developer-guide.html to include the questions and google
+    sso examples inside. let's example how the flow and sdk work"*. One
+    self-contained page, light and dark, fetching nothing: the gate
+    flow step by step (link, challenge, pages or question, the signed
+    answer, `Validate`, admission, `Admitted`, the session, removal);
+    botkit's API as a provider writes it (`Config`, `Handler`,
+    `Session`); and two worked examples, with code: the onboarding
+    bot's three questions as pages, and Google sign-in as pages, its
+    sign-in in the browser, the page waiting on the provider's server
+    and `Validate` reading the verified profile there, never trusting
+    the page; with what each example cannot do today. Linked from the
+    README and `CLAUDE.md`; every API name in it exists in the code.
 
 ## Open
 
