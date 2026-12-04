@@ -64,12 +64,6 @@ func NewSealer(sealKey string) Sealer {
 	return Sealer{key: derived, clock: time.Now}
 }
 
-// WithClock is the sealer read against clock, for a test.
-func (sealer Sealer) WithClock(clock func() time.Time) Sealer {
-	sealer.clock = clock
-	return sealer
-}
-
 // sign is the HMAC-SHA-256 of message under key.
 func sign(key []byte, message []byte) []byte {
 	var mac hash.Hash = hmac.New(sha256.New, key)

@@ -56,7 +56,8 @@ func TestTheBotIsMadeOnceInItsHome(test *testing.T) {
 // TestTheBotIsKeptOnline runs `listen` that ends at once: it is started
 // again each time, until the run ends.
 func TestTheBotIsKeptOnline(test *testing.T) {
-	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "bot", "p").RestartingAfter(time.Millisecond)
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "bot", "p")
+	commandLine.restartDelay = time.Millisecond
 	test.Setenv("STAND_IN_LISTEN_ENDS", "1")
 	var runContext context.Context
 	var stop context.CancelFunc

@@ -34,12 +34,6 @@ func NewLimits(hourlyPasses int, perMinute int, overall int, messages int) *Limi
 	return &Limits{hourlyPasses: hourlyPasses, perMinute: perMinute, overall: overall, messages: messages, clock: time.Now, challengesFor: map[string][]time.Time{}, messagesFor: map[string][]time.Time{}}
 }
 
-// WithClock is the limits read against clock, for a test.
-func (limits *Limits) WithClock(clock func() time.Time) *Limits {
-	limits.clock = clock
-	return limits
-}
-
 // within keeps those of times after since.
 func within(times []time.Time, since time.Time) []time.Time {
 	var kept []time.Time
@@ -111,19 +105,28 @@ func forgetIdle(counted map[string][]time.Time, now time.Time) {
 	}
 }
 
-// RoomToPass says whether one more new person may be let through within
-// the hourly cap, counting nothing.
-func (limits *Limits) RoomToPass() bool {
+// TakePass takes one of the hourly cap's places for a new person, in one
+// step, so answers checked at once never let more through than the cap;
+// whether there was one. A place taken for an answer that then does not
+// let its person in is given back with GiveBackPass.
+func (limits *Limits) TakePass() bool {
 	limits.lock.Lock()
 	defer limits.lock.Unlock()
-	limits.passes = within(limits.passes, limits.clock().Add(-time.Hour))
-	return len(limits.passes) < limits.hourlyPasses
+	var now time.Time = limits.clock()
+	limits.passes = within(limits.passes, now.Add(-time.Hour))
+	if len(limits.passes) >= limits.hourlyPasses {
+		return false
+	}
+	limits.passes = append(limits.passes, now)
+	return true
 }
 
-// Passed counts a new person let through: one admitted before, or one
-// whose admission failed, is not counted.
-func (limits *Limits) Passed() {
+// GiveBackPass gives back the latest place TakePass took: its answer let
+// no one in.
+func (limits *Limits) GiveBackPass() {
 	limits.lock.Lock()
 	defer limits.lock.Unlock()
-	limits.passes = append(limits.passes, limits.clock())
+	if len(limits.passes) > 0 {
+		limits.passes = limits.passes[:len(limits.passes)-1]
+	}
 }

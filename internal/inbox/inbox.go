@@ -14,6 +14,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 )
 
 // Marker moves the done position Botropolis keeps
@@ -22,10 +23,19 @@ type Marker interface {
 	Done(callContext context.Context, eventNumber int64) error
 }
 
+// firstRetry and longestRetry bound the wait before a failed `done` is
+// tried again: doubling from the first to the longest.
+const (
+	firstRetry   time.Duration = time.Second
+	longestRetry time.Duration = time.Minute
+)
+
 // Ledger is the events begun and not yet behind the done position.
 type Ledger struct {
 	marker Marker
 	log    *slog.Logger
+	// retry is the first wait before a failed `done` is tried again.
+	retry time.Duration
 
 	lock sync.Mutex
 	// pending are the events begun and not yet behind the done position:
@@ -37,7 +47,7 @@ type Ledger struct {
 
 // NewLedger returns a ledger moving the done position with marker.
 func NewLedger(marker Marker, log *slog.Logger) *Ledger {
-	return &Ledger{marker: marker, log: log, pending: map[int64]bool{}}
+	return &Ledger{marker: marker, log: log, retry: firstRetry, pending: map[int64]bool{}}
 }
 
 // Begin records an event as begun, unless it was begun already or the
@@ -55,29 +65,35 @@ func (ledger *Ledger) Begin(eventNumber int64) bool {
 }
 
 // Finish records an event as handled and moves the done position past
-// every handled event no unhandled one comes before. A failed `done` keeps
-// them pending, so a later one moves past them, and none runs twice.
+// every handled event no unhandled one comes before. A failed `done` is
+// tried again, after a growing wait, until it is done or runContext ends;
+// meanwhile the events stay pending, so none is begun twice, and a later
+// event's finish may move past them first.
 func (ledger *Ledger) Finish(runContext context.Context, eventNumber int64) {
 	var position int64 = ledger.handledUpTo(eventNumber)
-	ledger.lock.Lock()
-	var already bool = position <= ledger.done
-	ledger.lock.Unlock()
-	if already {
-		return
+	var wait time.Duration = ledger.retry
+	for {
+		ledger.lock.Lock()
+		var already bool = position <= ledger.done
+		ledger.lock.Unlock()
+		if already {
+			return
+		}
+		var err error = ledger.marker.Done(context.WithoutCancel(runContext), position)
+		if err == nil {
+			ledger.passed(position)
+			return
+		}
+		ledger.log.Error("moving the done position failed; trying again", "event", position, "error", err.Error())
+		var timer *time.Timer = time.NewTimer(wait)
+		select {
+		case <-runContext.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		wait = min(wait*2, longestRetry)
 	}
-	var err error = ledger.marker.Done(context.WithoutCancel(runContext), position)
-	if err != nil {
-		ledger.log.Error("moving the done position failed", "event", position, "error", err.Error())
-		return
-	}
-	ledger.passed(position)
-}
-
-// Done is the done position Botropolis is known to keep.
-func (ledger *Ledger) Done() int64 {
-	ledger.lock.Lock()
-	defer ledger.lock.Unlock()
-	return ledger.done
 }
 
 // handledUpTo records an event as handled and returns the position every

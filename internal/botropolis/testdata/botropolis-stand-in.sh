@@ -64,7 +64,6 @@ case "$1" in
   gate)
     case "$2" in
       challenge)
-        case "$*" in *--context-file*) cat >> "$records/context"; echo >> "$records/context" ;; esac
         printf '{"sealed":"challenge-for-%s"}\n' "$6" ;;
       check)
         while IFS= read -r line; do

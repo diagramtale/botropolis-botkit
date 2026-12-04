@@ -74,15 +74,13 @@ type Pass struct {
 var ErrNotReady error = errors.New("gate: the bot is not running yet")
 
 // Admitter lets a person who passed in, with the data the Validator gave.
-type Admitter interface {
-	Admit(callContext context.Context, account string, data json.RawMessage) (Pass, error)
-}
+type Admitter func(callContext context.Context, account string, data json.RawMessage) (Pass, error)
 
 // Limits are the gate's caps (limits.Limits).
 type Limits interface {
 	MayChallenge(account string) bool
-	RoomToPass() bool
-	Passed()
+	TakePass() bool
+	GiveBackPass()
 }
 
 // Gate serves the two requests.
@@ -96,8 +94,6 @@ type Gate struct {
 	Admitter Admitter
 	Limits   Limits
 	Log      *slog.Logger
-	// AnswerWithin bounds an answer; AnswerWait when 0.
-	AnswerWithin time.Duration
 }
 
 // Handler serves POST /challenge and POST /answer.
@@ -131,16 +127,13 @@ func (gate Gate) challenge(writer http.ResponseWriter, request *http.Request) {
 	writeJSON(writer, challenge)
 }
 
-// answer checks an answer, has the provider judge it, and lets its person
-// in, all within AnswerWithin.
+// answer checks an answer, takes a place within the hourly cap, has the
+// provider judge it, and lets its person in, all within AnswerWait; the
+// place is given back when no one is let in.
 func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
-	var within time.Duration = gate.AnswerWithin
-	if within <= 0 {
-		within = AnswerWait
-	}
 	var bounded context.Context
 	var cancel context.CancelFunc
-	bounded, cancel = context.WithTimeout(request.Context(), within)
+	bounded, cancel = context.WithTimeout(request.Context(), AnswerWait)
 	defer cancel()
 	var body []byte
 	var err error
@@ -159,31 +152,33 @@ func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, refused)
 		return
 	}
+	if !gate.Limits.TakePass() {
+		http.Error(writer, "too many at once", http.StatusTooManyRequests)
+		return
+	}
 	var data json.RawMessage
 	if gate.Pages != "" {
 		var let bool
 		if let, data, err = gate.Validate(bounded, checked.Account, checked.Gathered); err != nil {
+			gate.Limits.GiveBackPass()
 			gate.Log.Error("the provider's validation failed", "account", checked.Account, "error", err.Error())
 			http.Error(writer, "too many at once", http.StatusTooManyRequests)
 			return
 		}
 		if !let {
+			gate.Limits.GiveBackPass()
 			gate.Log.Info("the provider did not let a person in", "account", checked.Account)
 			writeJSON(writer, refused)
 			return
 		}
 	}
-	if !gate.Limits.RoomToPass() {
-		http.Error(writer, "too many at once", http.StatusTooManyRequests)
-		return
-	}
 	var pass Pass
-	if pass, err = gate.Admitter.Admit(bounded, checked.Account, data); err != nil {
+	if pass, err = gate.Admitter(bounded, checked.Account, data); err != nil {
+		gate.Limits.GiveBackPass()
 		gate.Log.Error("letting a person in failed", "account", checked.Account, "error", err.Error())
 		http.Error(writer, "not let in now", http.StatusServiceUnavailable)
 		return
 	}
-	gate.Limits.Passed()
 	gate.Log.Info("a person passed", "account", checked.Account)
 	var said []byte
 	if said, err = json.Marshal(struct {

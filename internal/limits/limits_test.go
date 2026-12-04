@@ -3,6 +3,8 @@
 package limits
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -11,19 +13,22 @@ import (
 // windows.
 func TestTheHourlyCapAndThePerMinuteChallenges(test *testing.T) {
 	var now time.Time = time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
-	var limits *Limits = NewLimits(2, 3, 100, 10).WithClock(func() time.Time { return now })
+	var limits *Limits = withClock(NewLimits(2, 3, 100, 10), &now)
 	var round int
 	for round = 0; round < 2; round++ {
-		if !limits.RoomToPass() {
+		if !limits.TakePass() {
 			test.Fatalf("pass %d refused", round)
 		}
-		limits.Passed()
 	}
-	if limits.RoomToPass() {
+	if limits.TakePass() {
 		test.Error("a third pass of the hour had room")
 	}
+	limits.GiveBackPass()
+	if !limits.TakePass() {
+		test.Error("a place given back was not taken again")
+	}
 	now = now.Add(61 * time.Minute)
-	if !limits.RoomToPass() {
+	if !limits.TakePass() {
 		test.Error("a pass an hour later was refused")
 	}
 	for round = 0; round < 3; round++ {
@@ -51,7 +56,7 @@ func TestTheHourlyCapAndThePerMinuteChallenges(test *testing.T) {
 // once.
 func TestAPersonWhoLeavesIsForgotten(test *testing.T) {
 	var now time.Time = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	var limits *Limits = NewLimits(10, 1, 100, 1).WithClock(func() time.Time { return now })
+	var limits *Limits = withClock(NewLimits(10, 1, 100, 1), &now)
 	if !limits.MayChallenge("person-1") || limits.MayChallenge("person-1") || !limits.MayTalk("person-1") || limits.MayTalk("person-1") || !limits.MayTalk("person-2") {
 		test.Fatal("the caps were not reached")
 	}
@@ -69,7 +74,7 @@ func TestAPersonWhoLeavesIsForgotten(test *testing.T) {
 // their messages a minute.
 func TestChallengesAreCappedForEveryoneAndMessagesForEachPerson(test *testing.T) {
 	var now time.Time = time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)
-	var limits *Limits = NewLimits(2, 5, 3, 2).WithClock(func() time.Time { return now })
+	var limits *Limits = withClock(NewLimits(2, 5, 3, 2), &now)
 	var account string
 	for _, account = range []string{"a", "b", "c"} {
 		if !limits.MayChallenge(account) {
@@ -85,5 +90,34 @@ func TestChallengesAreCappedForEveryoneAndMessagesForEachPerson(test *testing.T)
 	now = now.Add(61 * time.Second)
 	if !limits.MayChallenge("d") || !limits.MayTalk("person-1") {
 		test.Error("a minute later, still refused")
+	}
+}
+
+// withClock is limits read against the time now points at.
+func withClock(limits *Limits, now *time.Time) *Limits {
+	limits.clock = func() time.Time { return *now }
+	return limits
+}
+
+// TestPassesTakenAtOnceNeverPassTheCap takes places from many goroutines
+// at once: no more than the cap are given.
+func TestPassesTakenAtOnceNeverPassTheCap(test *testing.T) {
+	var limits *Limits = NewLimits(5, 1, 1, 1)
+	var taken atomic.Int32
+	var group sync.WaitGroup
+	var takeOne func() = func() {
+		defer group.Done()
+		if limits.TakePass() {
+			taken.Add(1)
+		}
+	}
+	var round int
+	for round = 0; round < 50; round++ {
+		group.Add(1)
+		go takeOne()
+	}
+	group.Wait()
+	if taken.Load() != 5 {
+		test.Errorf("%d places taken of 5", taken.Load())
 	}
 }

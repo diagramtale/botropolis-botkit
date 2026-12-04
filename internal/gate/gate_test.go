@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -45,30 +46,38 @@ func (recorded *challenges) Challenge(_ context.Context, account string, pages s
 }
 
 // checks answers each answer by its body: {"refused": "<check>"} is
-// refused for that check, any other passes for person, with the body's
-// "gathered" given back as the check signed it.
+// refused for that check, naming person as the check names the account it
+// read, with what was gathered; {"account": "<id>"} passes for that
+// account; any other passes for person, with the body's "gathered" given
+// back as the check signed it.
 type checks struct{}
 
 // Check answers the answer.
 func (checks) Check(_ context.Context, answer []byte) (botropolis.GateChecked, error) {
 	var read struct {
 		Refused  string          `json:"refused"`
+		Account  *string         `json:"account"`
 		Gathered json.RawMessage `json:"gathered"`
 	}
 	if json.Unmarshal(answer, &read) != nil {
 		return botropolis.GateChecked{Refused: "unreadable"}, nil
 	}
 	if read.Refused != "" {
-		return botropolis.GateChecked{Refused: read.Refused}, nil
+		return botropolis.GateChecked{Refused: read.Refused, Account: person, Gathered: read.Gathered}, nil
+	}
+	if read.Account != nil {
+		return botropolis.GateChecked{Passed: true, Account: *read.Account, Gathered: read.Gathered}, nil
 	}
 	return botropolis.GateChecked{Passed: true, Account: person, Gathered: read.Gathered}, nil
 }
 
 // judge is the provider's Validator: it lets in what gathered `{"ok":
-// true}`, keeping data, and records what it was asked.
+// true}`, keeping data, and records what it was asked; failing, when
+// failure is set.
 type judge struct {
-	lock  sync.Mutex
-	asked []string
+	lock    sync.Mutex
+	asked   []string
+	failure error
 }
 
 // validate judges gathered.
@@ -76,6 +85,9 @@ func (provider *judge) validate(_ context.Context, account string, gathered json
 	provider.lock.Lock()
 	provider.asked = append(provider.asked, account+" "+string(gathered))
 	provider.lock.Unlock()
+	if provider.failure != nil {
+		return false, nil, provider.failure
+	}
 	var read struct {
 		Ok bool `json:"ok"`
 	}
@@ -83,16 +95,20 @@ func (provider *judge) validate(_ context.Context, account string, gathered json
 	return read.Ok, json.RawMessage(`{"user":7}`), nil
 }
 
-// admissions records each person let in.
+// admissions records each person let in; failing, when failure is set.
 type admissions struct {
 	lock     sync.Mutex
 	admitted []string
+	failure  error
 }
 
 // Admit records the account and its data.
 func (recorded *admissions) Admit(_ context.Context, account string, data json.RawMessage) (Pass, error) {
 	recorded.lock.Lock()
 	defer recorded.lock.Unlock()
+	if recorded.failure != nil {
+		return Pass{}, recorded.failure
+	}
 	recorded.admitted = append(recorded.admitted, account+" "+string(data))
 	return Pass{Bot: bot, Contacts: []string{bot}}, nil
 }
@@ -114,7 +130,7 @@ func newFixture(pages string, admissionsAnHour int, challengesAMinute int) fixtu
 		Checker:    checks{},
 		Pages:      pages,
 		Validate:   made.judge.validate,
-		Admitter:   made.admissions,
+		Admitter:   made.admissions.Admit,
 		Limits:     limits.NewLimits(admissionsAnHour, challengesAMinute, 1000, 10),
 		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -132,7 +148,9 @@ func (made fixture) post(test *testing.T, path string, body string) (int, string
 // TestEveryRefusedAnswerKeepsThePersonOutAndNeverReachesTheProvider
 // answers with nothing, and with each refusal the check gives: a forged
 // signature, a reused or expired challenge, gathered information changed
-// after signing, and no JSON. Each answers {"passed": false}, sending the
+// after signing, App Attest refused, each naming a real account and what
+// was gathered as the check reads them; a pass naming no account ID; and
+// no JSON. Each answers {"passed": false}, sending the
 // app back to the pages, and the provider is never asked.
 func TestEveryRefusedAnswerKeepsThePersonOutAndNeverReachesTheProvider(test *testing.T) {
 	var made fixture = newFixture("https://provider.test/start", 10, 10)
@@ -142,6 +160,9 @@ func TestEveryRefusedAnswerKeepsThePersonOutAndNeverReachesTheProvider(test *tes
 		`{"refused":"used"}`,
 		`{"refused":"expired"}`,
 		`{"refused":"signature","gathered":{"ok":true}}`,
+		`{"refused":"app_attest","gathered":{"ok":true}}`,
+		`{"account":"not-an-account","gathered":{"ok":true}}`,
+		`{"account":"","gathered":{"ok":true}}`,
 		`not json`,
 	}
 	var answer string
@@ -237,6 +258,35 @@ func TestTheLimitsAreKept(test *testing.T) {
 	}
 	if status, _ = made.post(test, "/answer", `{"gathered":{"ok":true}}`); status != http.StatusTooManyRequests {
 		test.Errorf("a pass past the hour's cap: %d", status)
+	}
+	if len(made.admissions.admitted) != 1 || len(made.judge.asked) != 1 {
+		test.Errorf("admitted %v; the provider asked %v, past the cap too", made.admissions.admitted, made.judge.asked)
+	}
+}
+
+// TestAPlaceIsGivenBackWhenNoOneIsLetIn has a cap of one an hour: the
+// provider refusing, then failing, then the admission failing each give
+// the place back, so the next valid answer still passes; the provider's
+// failure is a 429, the person neither let in nor sent back to the pages.
+func TestAPlaceIsGivenBackWhenNoOneIsLetIn(test *testing.T) {
+	var made fixture = newFixture("https://provider.test/start", 1, 10)
+	var status int
+	var said string
+	if status, said = made.post(test, "/answer", `{"gathered":{"ok":false}}`); status != http.StatusOK || said != `{"passed":false}` {
+		test.Fatalf("refused by the provider: %d %s", status, said)
+	}
+	made.judge.failure = errors.New("the provider's database is down")
+	if status, _ = made.post(test, "/answer", `{"gathered":{"ok":true}}`); status != http.StatusTooManyRequests {
+		test.Errorf("the provider failing: %d", status)
+	}
+	made.judge.failure = nil
+	made.admissions.failure = errors.New("the allowlist could not be written")
+	if status, _ = made.post(test, "/answer", `{"gathered":{"ok":true}}`); status != http.StatusServiceUnavailable {
+		test.Errorf("the admission failing: %d", status)
+	}
+	made.admissions.failure = nil
+	if status, said = made.post(test, "/answer", `{"gathered":{"ok":true}}`); status != http.StatusOK || !strings.HasPrefix(said, `{"passed":true`) {
+		test.Errorf("the place given back was not there: %d %s", status, said)
 	}
 	if len(made.admissions.admitted) != 1 {
 		test.Errorf("admitted %v", made.admissions.admitted)

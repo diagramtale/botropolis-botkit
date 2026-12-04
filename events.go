@@ -21,8 +21,10 @@ import (
 const dataTracePrefix string = "botkit-data "
 
 // handle acts on one event, in the order the inbox gives them; one begun
-// already, or behind the done position, is passed over. A message in a
-// group is not one person's, and is left (docs/design.md §3).
+// already, or behind the done position, is passed over. A message, a
+// cache or a capability's answer in a group is not one person's, and is
+// left (docs/design.md §3); a capability's answers count among the
+// person's few messages a minute, those past it left unsaid.
 func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) {
 	if !kit.ledger.Begin(each.Identifier) {
 		return
@@ -48,7 +50,12 @@ func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) 
 			messageType = MessageText
 		}
 		kit.enqueue(callContext, each.From, event{message: Message{Hash: each.Hash, From: each.From, Type: messageType, Text: each.Text}}, handled)
-	case (each.Type == botropolis.EventCapabilityResult || each.Type == botropolis.EventCapabilityProgress) && each.From != "" && each.From != self:
+	case (each.Type == botropolis.EventCapabilityResult || each.Type == botropolis.EventCapabilityProgress) && each.From != "" && each.From != self && each.Conversation == each.From:
+		if !kit.limits.MayTalk(each.From) {
+			kit.log.Warn("a capability's answer past the person's few a minute; left", "account", each.From)
+			handled()
+			return
+		}
 		var output json.RawMessage = each.Output
 		if each.Type == botropolis.EventCapabilityProgress {
 			output = each.Progress
@@ -109,7 +116,10 @@ func (kit *Kit) tell(callContext context.Context, account string, text string) {
 
 // runBatch runs one batch of a person's events on the Handler: Admitted
 // first if they added the bot, then their messages. A Handler's error is
-// logged with the account and told to the person in plain words.
+// logged with the account and told to the person in plain words. Their
+// data is read, or kept, before the Handler is called: a failure is tried
+// again until it is done, and with the run ending first, nothing is
+// called and the batch is left to be read again after a restart.
 func (kit *Kit) runBatch(callContext context.Context, account string, events []event) {
 	var admitted bool
 	var messages []Message
@@ -121,8 +131,12 @@ func (kit *Kit) runBatch(callContext context.Context, account string, events []e
 		}
 		messages = append(messages, each.message)
 	}
-	var personal *Session = &Session{account: account, data: kit.dataOf(callContext, account, admitted), bot: kit.bot}
+	var data json.RawMessage
 	var err error
+	if data, err = kit.dataOf(callContext, account, admitted); err != nil {
+		return
+	}
+	var personal *Session = &Session{account: account, data: data, bot: kit.bot}
 	if admitted {
 		kit.log.Info("a person added the bot", "account", account)
 		if err = kit.handler.Admitted(callContext, personal); err != nil {
@@ -137,9 +151,11 @@ func (kit *Kit) runBatch(callContext context.Context, account string, events []e
 }
 
 // failed logs a Handler's failure with the account, never what the person
-// wrote, and tells them, unless their session was stopped.
+// wrote, and tells them, unless their session was stopped, as when they
+// removed the bot: then there is no one to tell, and the log says so.
 func (kit *Kit) failed(callContext context.Context, account string, call string, err error) {
 	if callContext.Err() != nil {
+		kit.log.Error("the handler failed as the person's session stopped; not told", "account", account, "call", call, "error", err.Error())
 		return
 	}
 	kit.log.Error("the handler failed", "account", account, "call", call, "error", err.Error())
@@ -153,22 +169,24 @@ const cacheWait time.Duration = 15 * time.Second
 
 // receiveCache keeps the data a person's app handed back in its bot
 // provider data cache, once its seal, account and expiry hold, unless
-// their data is known already; whoever waits for it is woken.
+// their data is known already; whoever waits for it is woken. A cache
+// refused is logged as a warning: an app's cache past its hour, or one
+// not sealed by this bot.
 func (kit *Kit) receiveCache(account string, trace string) {
 	var data json.RawMessage
 	var err error
 	if data, err = kit.sealer.Open(account, trace); err != nil {
-		kit.log.Info("a bot provider data cache refused", "account", account)
+		kit.log.Warn("a bot provider data cache refused", "account", account, "error", err.Error())
 		return
 	}
 	kit.lock.Lock()
 	defer kit.lock.Unlock()
 	var have bool
 	_, have = kit.data[account]
-	var waiting bool
-	_, waiting = kit.pending[account]
-	if !have && !waiting {
-		kit.pending[account] = data
+	var held bool
+	_, held = kit.pending[account]
+	if !have && !held {
+		kit.pending[account] = waiting{data: data, since: time.Now()}
 	}
 	var arriving chan struct{} = kit.arriving[account]
 	if arriving != nil {
@@ -178,14 +196,14 @@ func (kit *Kit) receiveCache(account string, trace string) {
 }
 
 // awaitCache waits, at most cacheWait, for the person's app to hand back
-// their cache; whether it came.
-func (kit *Kit) awaitCache(callContext context.Context, account string) bool {
+// their cache.
+func (kit *Kit) awaitCache(callContext context.Context, account string) {
 	kit.lock.Lock()
-	var pending bool
-	_, pending = kit.pending[account]
-	if pending {
+	var held bool
+	_, held = kit.pending[account]
+	if held {
 		kit.lock.Unlock()
-		return true
+		return
 	}
 	var arriving chan struct{} = kit.arriving[account]
 	if arriving == nil {
@@ -200,17 +218,15 @@ func (kit *Kit) awaitCache(callContext context.Context, account string) bool {
 	case <-timer.C:
 	case <-callContext.Done():
 	}
-	kit.lock.Lock()
-	defer kit.lock.Unlock()
-	_, pending = kit.pending[account]
-	return pending
 }
 
 // dataOf is the person's data: kept in memory once read; on their adding
 // the bot, what Validate gave, kept from their pass or handed back by
 // their app's bot provider data cache, written into their chat as a
-// hidden trace so a restart finds it; otherwise read from that trace.
-func (kit *Kit) dataOf(callContext context.Context, account string, admitted bool) json.RawMessage {
+// hidden trace so a restart finds it; otherwise read from that trace. A
+// write or read that fails is tried again until it is done; an error
+// only when callContext ends first.
+func (kit *Kit) dataOf(callContext context.Context, account string, admitted bool) (json.RawMessage, error) {
 	if admitted && kit.config.Pages != "" {
 		kit.lock.Lock()
 		var have bool
@@ -221,36 +237,42 @@ func (kit *Kit) dataOf(callContext context.Context, account string, admitted boo
 		}
 	}
 	kit.lock.Lock()
-	var pending json.RawMessage
-	var waiting bool
-	pending, waiting = kit.pending[account]
+	var held waiting
+	var isHeld bool
+	held, isHeld = kit.pending[account]
 	var read known
 	var have bool
 	read, have = kit.data[account]
 	var self string = kit.self
 	kit.lock.Unlock()
-	if admitted && waiting {
-		if len(pending) > 0 {
-			var err error = kit.bot.SendHiddenTrace(callContext, account, dataTracePrefix+string(pending))
-			if err != nil {
-				kit.log.Error("keeping a person's data in their chat failed", "account", account, "error", err.Error())
+	var err error
+	if admitted && isHeld {
+		if len(held.data) > 0 {
+			var keep func(context.Context) error = func(tryContext context.Context) error {
+				return kit.bot.SendHiddenTrace(tryContext, account, dataTracePrefix+string(held.data))
+			}
+			if err = kit.untilDone(callContext, account, "keeping a person's data in their chat", keep); err != nil {
+				return nil, err
 			}
 		}
 		kit.lock.Lock()
 		delete(kit.pending, account)
-		kit.data[account] = known{data: pending}
+		kit.data[account] = known{data: held.data}
 		kit.lock.Unlock()
-		return pending
+		return held.data, nil
 	}
 	if have {
-		return read.data
+		return read.data, nil
 	}
 	var trace botropolis.HistoryMessage
 	var found bool
-	var err error
-	if trace, found, err = kit.bot.LatestTraceFrom(callContext, account, self); err != nil {
-		kit.log.Error("reading a person's data failed", "account", account, "error", err.Error())
-		return nil
+	var readTrace func(context.Context) error = func(tryContext context.Context) error {
+		var readError error
+		trace, found, readError = kit.bot.LatestTraceFrom(tryContext, account, self)
+		return readError
+	}
+	if err = kit.untilDone(callContext, account, "reading a person's data", readTrace); err != nil {
+		return nil, err
 	}
 	var data json.RawMessage
 	if found && strings.HasPrefix(trace.Text, dataTracePrefix) && json.Valid([]byte(strings.TrimPrefix(trace.Text, dataTracePrefix))) {
@@ -259,7 +281,32 @@ func (kit *Kit) dataOf(callContext context.Context, account string, admitted boo
 	kit.lock.Lock()
 	kit.data[account] = known{data: data}
 	kit.lock.Unlock()
-	return data
+	return data, nil
+}
+
+// untilDone runs try until it succeeds, after a growing wait each time it
+// fails, each failure logged as what it was doing for account; callContext's
+// error when it ends first.
+func (kit *Kit) untilDone(callContext context.Context, account string, what string, try func(context.Context) error) error {
+	var wait time.Duration = kit.retry
+	for {
+		var err error = try(callContext)
+		if err == nil {
+			return nil
+		}
+		if callContext.Err() != nil {
+			return callContext.Err()
+		}
+		kit.log.Error(what+" failed; trying again", "account", account, "error", err.Error())
+		var timer *time.Timer = time.NewTimer(wait)
+		select {
+		case <-callContext.Done():
+			timer.Stop()
+			return callContext.Err()
+		case <-timer.C:
+		}
+		wait = min(wait*2, longestRetry)
+	}
 }
 
 // forget drops everything botkit holds of the person: their session and

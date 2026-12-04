@@ -47,13 +47,6 @@ func NewBotropolisCommandLine(program string, profile string, password string) B
 	return BotropolisCommandLine{program: program, profile: profile, password: password, restartDelay: RestartDelay}
 }
 
-// RestartingAfter is the runner whose long-running commands are started
-// again after delay rather than RestartDelay, for a test.
-func (commandLine BotropolisCommandLine) RestartingAfter(delay time.Duration) BotropolisCommandLine {
-	commandLine.restartDelay = delay
-	return commandLine
-}
-
 // command builds the command for arguments, as the profile, ended when
 // commandContext is.
 func (commandLine BotropolisCommandLine) command(commandContext context.Context, arguments ...string) *exec.Cmd {
@@ -152,13 +145,6 @@ func (commandLine BotropolisCommandLine) CallCapability(callContext context.Cont
 		return "", errors.New("botropolis capabilities call printed no request")
 	}
 	return printed.Request, nil
-}
-
-// Cancel cancels a call the bot made, by its request ID.
-func (commandLine BotropolisCommandLine) Cancel(callContext context.Context, request string) error {
-	var err error
-	_, err = commandLine.run(callContext, nil, false, "cancel", request)
-	return err
 }
 
 // Done moves the profile's done position forward to eventNumber: after a

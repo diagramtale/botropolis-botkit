@@ -40,7 +40,9 @@ type Verdict struct {
 }
 
 // LargestData is the most a Verdict's Data holds, in bytes: sealed, it
-// fits the app's 8 KB bot provider data cache.
+// fits the app's 8 KB bot provider data cache, unless much of it is
+// quotes and backslashes, which sealing writes twice; Data that would not
+// fit once sealed is refused as one over LargestData is.
 const LargestData int = 7 * 1024
 
 // The message types a Message may have.

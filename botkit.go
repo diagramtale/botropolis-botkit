@@ -163,6 +163,14 @@ type known struct {
 	data json.RawMessage
 }
 
+// waiting is a person's data from their pass, held until they add the
+// bot, and when it was kept: past providerdata.Lifetime, their app's
+// cache has expired too, and it is dropped.
+type waiting struct {
+	data  json.RawMessage
+	since time.Time
+}
+
 // stripes is how many locks the people's admissions and removals are
 // spread over.
 const stripes int = 64
@@ -187,9 +195,10 @@ type Kit struct {
 	lock sync.Mutex
 	// self is the bot's account ID, once Run has read it.
 	self string
-	// pending is the data of each person let in, until they add the bot:
-	// kept from their pass, or handed back by their app's cache.
-	pending map[string]json.RawMessage
+	// pending is the data of each person let in, until they add the bot
+	// or providerdata.Lifetime passes: kept from their pass, or handed
+	// back by their app's cache.
+	pending map[string]waiting
 	// arriving are the people whose Admitted waits for their app's cache.
 	arriving map[string]chan struct{}
 	// data is each loaded person's data, as read from their chat.
@@ -243,7 +252,7 @@ func httpsAddress(address string) error {
 // newKit is New, with the bot's account and the gate's commands given.
 func newKit(config Config, handler Handler, bot botAccount, gateCommands gateCommands) *Kit {
 	config = withDefaults(config)
-	var kit *Kit = &Kit{config: config, handler: handler, bot: bot, gate: gateCommands, log: config.Log, retry: firstRetry, cacheWait: cacheWait, pending: map[string]json.RawMessage{}, arriving: map[string]chan struct{}{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
+	var kit *Kit = &Kit{config: config, handler: handler, bot: bot, gate: gateCommands, log: config.Log, retry: firstRetry, cacheWait: cacheWait, pending: map[string]waiting{}, arriving: map[string]chan struct{}{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
 	kit.base, kit.stop = context.WithCancel(context.Background())
 	kit.limits = limits.NewLimits(config.Limits.AdmissionsPerHour, config.Limits.ChallengesPerMinute, config.Limits.AllChallengesPerMinute, config.Limits.MessagesPerMinute)
 	kit.ledger = inbox.NewLedger(bot, config.Log)
@@ -292,13 +301,15 @@ func (kit *Kit) GateHandler() http.Handler {
 		Checker:    kit.gate,
 		Pages:      kit.config.Pages,
 		Validate:   kit.validate,
-		Admitter:   kit,
+		Admitter:   kit.admit,
 		Limits:     kit.limits,
 		Log:        kit.log,
 	}.Handler()
 }
 
-// validate asks the provider's Validate, keeping its data within LargestData.
+// validate asks the provider's Validate, keeping its data within
+// LargestData and the cache's cap once sealed: Data that is not is the
+// provider's error, logged by the gate, the person not let in.
 func (kit *Kit) validate(callContext context.Context, account string, gathered json.RawMessage) (bool, json.RawMessage, error) {
 	var verdict Verdict
 	var err error
@@ -308,40 +319,46 @@ func (kit *Kit) validate(callContext context.Context, account string, gathered j
 	if len(verdict.Data) > LargestData || (len(verdict.Data) > 0 && !json.Valid(verdict.Data)) {
 		return false, nil, fmt.Errorf("botkit: Validate's Data is not JSON of at most %d bytes", LargestData)
 	}
+	if verdict.Pass && len(verdict.Data) > 0 {
+		if _, err = kit.sealer.Seal(account, verdict.Data); err != nil {
+			return false, nil, fmt.Errorf("botkit: Validate's Data does not fit the cache once sealed: %w", err)
+		}
+	}
 	return verdict.Pass, verdict.Data, nil
 }
 
-// Admit lets a person in (gate.Admitter): on the bot's allowlist, their
-// data kept until they add the bot, and sealed into the pass as the bot
-// provider data cache, which their app hands back should the bot restart
-// meanwhile; the bot named as what their app adds.
-func (kit *Kit) Admit(callContext context.Context, account string, data json.RawMessage) (gate.Pass, error) {
+// admit lets a person who passed the gate in (gate.Admitter): their data
+// sealed into the pass as the bot provider data cache, which their app
+// hands back should the bot restart meanwhile; on the bot's allowlist;
+// their data kept until they add the bot; the bot named as what their app
+// adds. A seal that fails lets no one in: the error is the answer's.
+func (kit *Kit) admit(callContext context.Context, account string, data json.RawMessage) (gate.Pass, error) {
 	kit.lock.Lock()
 	var self string = kit.self
 	kit.lock.Unlock()
 	if self == "" {
 		return gate.Pass{}, gate.ErrNotReady
 	}
+	var pass gate.Pass = gate.Pass{Bot: self, Contacts: []string{self}}
+	var err error
+	if len(data) > 0 {
+		if pass.ProviderData, err = kit.sealer.Seal(account, data); err != nil {
+			return gate.Pass{}, fmt.Errorf("sealing the person's data: %w", err)
+		}
+	}
 	var change *sync.Mutex = kit.change(account)
 	change.Lock()
 	kit.lock.Lock()
 	delete(kit.removing, account)
 	kit.lock.Unlock()
-	var err error = kit.bot.AllowlistAdd(callContext, account)
+	err = kit.bot.AllowlistAdd(callContext, account)
 	change.Unlock()
 	if err != nil {
 		return gate.Pass{}, err
 	}
 	kit.lock.Lock()
-	kit.pending[account] = append(json.RawMessage(nil), data...)
+	kit.pending[account] = waiting{data: append(json.RawMessage(nil), data...), since: time.Now()}
 	kit.lock.Unlock()
-	var pass gate.Pass = gate.Pass{Bot: self, Contacts: []string{self}}
-	if len(data) > 0 {
-		if pass.ProviderData, err = kit.sealer.Seal(account, data); err != nil {
-			kit.log.Error("sealing a person's data failed; no cache in their pass", "account", account, "error", err.Error())
-			pass.ProviderData = nil
-		}
-	}
 	kit.log.Info("a person let in", "account", account)
 	return pass, nil
 }
@@ -409,6 +426,22 @@ func (kit *Kit) unloadQuiet(callContext context.Context) {
 		case <-ticker.C:
 		}
 		kit.forgetData(kit.sessions.UnloadQuiet())
+		kit.dropExpired(time.Now())
+	}
+}
+
+// dropExpired drops the data of the people who were let in and have not
+// added the bot within providerdata.Lifetime: their pass's cache has
+// expired too, so the gate is theirs to pass again.
+func (kit *Kit) dropExpired(now time.Time) {
+	kit.lock.Lock()
+	defer kit.lock.Unlock()
+	var account string
+	var held waiting
+	for account, held = range kit.pending {
+		if now.Sub(held.since) >= providerdata.Lifetime {
+			delete(kit.pending, account)
+		}
 	}
 }
 

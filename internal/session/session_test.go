@@ -127,7 +127,8 @@ func TestAQuietSessionIsUnloadedAndLoadedAgain(test *testing.T) {
 		return now
 	}
 	var recorded *batches = newBatches(false)
-	var sessions *Sessions[string] = New(context.Background(), recorded.run, 10, time.Minute).WithClock(clock)
+	var sessions *Sessions[string] = New(context.Background(), recorded.run, 10, time.Minute)
+	sessions.clock = clock
 	var handled atomic.Int32
 	sessions.Enqueue("alice", item("a1", &handled))
 	sessions.Wait()
@@ -139,8 +140,8 @@ func TestAQuietSessionIsUnloadedAndLoadedAgain(test *testing.T) {
 	now = now.Add(2 * time.Minute)
 	clockLock.Unlock()
 	unloaded = sessions.UnloadQuiet()
-	if !slices.Equal(unloaded, []string{"alice"}) || sessions.Loaded() != 0 {
-		test.Fatalf("unloaded: %v, %d loaded", unloaded, sessions.Loaded())
+	if !slices.Equal(unloaded, []string{"alice"}) || len(sessions.sessions) != 0 {
+		test.Fatalf("unloaded: %v, %d loaded", unloaded, len(sessions.sessions))
 	}
 	sessions.Enqueue("alice", item("a2", &handled))
 	sessions.Wait()
@@ -164,8 +165,8 @@ func TestAForgottenSessionIsCutShortAndItsQueueHandled(test *testing.T) {
 	if !recorded.cut.Load() {
 		test.Error("the running batch was not cut short")
 	}
-	if len(recorded.ran["alice"]) != 1 || handled.Load() != 2 || sessions.Loaded() != 0 {
-		test.Errorf("after forgetting: %v, %d handled, %d loaded", recorded.ran["alice"], handled.Load(), sessions.Loaded())
+	if len(recorded.ran["alice"]) != 1 || handled.Load() != 2 || len(sessions.sessions) != 0 {
+		test.Errorf("after forgetting: %v, %d handled, %d loaded", recorded.ran["alice"], handled.Load(), len(sessions.sessions))
 	}
 }
 

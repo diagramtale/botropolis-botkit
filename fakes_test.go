@@ -47,6 +47,8 @@ type account struct {
 	calls     []string
 	// failures are how many times each named command still fails.
 	failures map[string]int
+	// tries counts each named command's calls, failed or not.
+	tries map[string]int
 	// events are fed to every FollowEvents running, past the done position.
 	events chan botropolis.InboxEvent
 	// record are every event given, so a later FollowEvents gives again
@@ -56,7 +58,7 @@ type account struct {
 
 // newAccount is an account with nothing in it.
 func newAccount() *account {
-	return &account{allowlist: map[string]bool{}, contacts: map[string]bool{}, traces: map[string][]string{}, failures: map[string]int{}}
+	return &account{allowlist: map[string]bool{}, contacts: map[string]bool{}, traces: map[string][]string{}, failures: map[string]int{}, tries: map[string]int{}}
 }
 
 // fail has the named command fail times times more.
@@ -68,6 +70,7 @@ func (bot *account) fail(command string, times int) {
 
 // failing counts one call of command, and says whether it fails.
 func (bot *account) failing(command string) bool {
+	bot.tries[command]++
 	if bot.failures[command] > 0 {
 		bot.failures[command]--
 		return true
@@ -114,10 +117,13 @@ func (bot *account) Latest(_ context.Context, person string, count int) ([]botro
 	return messages, nil
 }
 
-// LatestTraceFrom is the chat's newest trace.
+// LatestTraceFrom is the chat's newest trace, unless it fails.
 func (bot *account) LatestTraceFrom(_ context.Context, person string, author string) (botropolis.HistoryMessage, bool, error) {
 	bot.lock.Lock()
 	defer bot.lock.Unlock()
+	if bot.failing("read trace") {
+		return botropolis.HistoryMessage{}, false, errors.New("history failed")
+	}
 	var kept []string = bot.traces[person]
 	if author != botAccountIdentifier || len(kept) == 0 {
 		return botropolis.HistoryMessage{}, false, nil
@@ -125,10 +131,13 @@ func (bot *account) LatestTraceFrom(_ context.Context, person string, author str
 	return botropolis.HistoryMessage{From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[len(kept)-1]}, true, nil
 }
 
-// SendHiddenTrace keeps the trace in the person's chat.
+// SendHiddenTrace keeps the trace in the person's chat, unless it fails.
 func (bot *account) SendHiddenTrace(_ context.Context, person string, text string) error {
 	bot.lock.Lock()
 	defer bot.lock.Unlock()
+	if bot.failing("send trace") {
+		return errors.New("send failed")
+	}
 	bot.traces[person] = append(bot.traces[person], text)
 	return nil
 }
@@ -257,6 +266,13 @@ func (bot *account) allSends() []sent {
 	return slices.Clone(bot.sends)
 }
 
+// triesOf is how many times command was called.
+func (bot *account) triesOf(command string) int {
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	return bot.tries[command]
+}
+
 // allowed says whether person is on the allowlist.
 func (bot *account) allowed(person string) bool {
 	bot.lock.Lock()
@@ -334,6 +350,10 @@ func (handler *provider) Messages(callContext context.Context, personal *Session
 	var texts []string
 	var each Message
 	for _, each = range messages {
+		if each.Type == MessageCapabilityResult || each.Type == MessageCapabilityProgress {
+			texts = append(texts, each.Type+" "+each.Request)
+			continue
+		}
 		texts = append(texts, each.Text)
 	}
 	handler.record(call{name: "Messages", account: personal.Account(), data: string(personal.Data()), texts: texts})
@@ -352,6 +372,9 @@ func (handler *provider) Messages(callContext context.Context, personal *Session
 		}
 	}
 	for _, each = range messages {
+		if each.Text == "" {
+			continue
+		}
 		var err error = personal.Send(callContext, "echo "+each.Text)
 		if err != nil {
 			return err

@@ -57,12 +57,6 @@ func New[Event any](base context.Context, run Runner[Event], most int, quiet tim
 	return &Sessions[Event]{base: base, run: run, most: most, quiet: quiet, clock: time.Now, sessions: map[string]*loaded[Event]{}}
 }
 
-// WithClock is the sessions read against clock, for a test.
-func (sessions *Sessions[Event]) WithClock(clock func() time.Time) *Sessions[Event] {
-	sessions.clock = clock
-	return sessions
-}
-
 // Enqueue queues an event on the account's session, loading it if none
 // is; false, the event not queued, when theirs is not loaded and the most
 // are.
@@ -164,13 +158,6 @@ func (sessions *Sessions[Event]) Forget(account string) {
 	}
 	sessions.lock.Unlock()
 	handleAll(dropped)
-}
-
-// Loaded is how many sessions are loaded.
-func (sessions *Sessions[Event]) Loaded() int {
-	sessions.lock.Lock()
-	defer sessions.lock.Unlock()
-	return len(sessions.sessions)
 }
 
 // Wait returns once no session's batch runs.

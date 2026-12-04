@@ -10,20 +10,25 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 )
 
 // marks records each done position given, failing while failing is set.
 type marks struct {
-	lock    sync.Mutex
-	given   []int64
-	failing bool
+	lock  sync.Mutex
+	given []int64
+	// failures is how many of the next tries fail.
+	failures int
+	tries    int
 }
 
-// Done records eventNumber.
+// Done records eventNumber, unless the try is to fail.
 func (recorded *marks) Done(_ context.Context, eventNumber int64) error {
 	recorded.lock.Lock()
 	defer recorded.lock.Unlock()
-	if recorded.failing {
+	recorded.tries++
+	if recorded.failures > 0 {
+		recorded.failures--
 		return errors.New("done failed")
 	}
 	recorded.given = append(recorded.given, eventNumber)
@@ -52,7 +57,7 @@ func TestTheDonePositionWaitsForEveryEarlierEvent(test *testing.T) {
 		test.Fatalf("moved past an unhandled event: %v", recorded.given)
 	}
 	ledger.Finish(context.Background(), 1)
-	if len(recorded.given) != 1 || recorded.given[0] != 3 || ledger.Done() != 3 {
+	if len(recorded.given) != 1 || recorded.given[0] != 3 || ledger.done != 3 {
 		test.Errorf("the done position: %v", recorded.given)
 	}
 }
@@ -73,20 +78,27 @@ func TestAnEventIsBegunOnce(test *testing.T) {
 	}
 }
 
-// TestAFailedDoneIsMovedPastLater has `done` fail: the events stay
-// pending, and the next event's finish moves past them all.
-func TestAFailedDoneIsMovedPastLater(test *testing.T) {
-	var recorded *marks = &marks{failing: true}
+// TestAFailedDoneIsTriedAgainUntilItIsDone has `done` fail twice: it is
+// tried again until it moves the position; with the run ending first, it
+// stops trying, the event left pending and the position where it was, so
+// a restart reads it again.
+func TestAFailedDoneIsTriedAgainUntilItIsDone(test *testing.T) {
+	var recorded *marks = &marks{failures: 2}
 	var ledger *Ledger = NewLedger(recorded, quiet())
+	ledger.retry = time.Millisecond
 	ledger.Begin(1)
 	ledger.Finish(context.Background(), 1)
-	if ledger.Done() != 0 {
-		test.Fatal("a failed done moved the position")
+	if ledger.done != 1 || recorded.tries != 3 || len(recorded.given) != 1 || recorded.given[0] != 1 {
+		test.Errorf("the done position %d after %d tries: %v", ledger.done, recorded.tries, recorded.given)
 	}
-	recorded.failing = false
+	recorded.failures = 1000
+	var ending context.Context
+	var end context.CancelFunc
+	ending, end = context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer end()
 	ledger.Begin(2)
-	ledger.Finish(context.Background(), 2)
-	if ledger.Done() != 2 || len(recorded.given) != 1 || recorded.given[0] != 2 {
-		test.Errorf("the done position: %d %v", ledger.Done(), recorded.given)
+	ledger.Finish(ending, 2)
+	if ledger.done != 1 || ledger.Begin(2) {
+		test.Errorf("the run ended: the done position %d, event 2 begun again", ledger.done)
 	}
 }

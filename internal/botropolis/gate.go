@@ -57,12 +57,6 @@ type GateCommandLine struct {
 // answer's own deadline comes sooner (gate.AnswerWait).
 const CheckWait time.Duration = 10 * time.Second
 
-// WaitingAtMost is the runner whose checks each take at most wait, for a test.
-func (gate GateCommandLine) WaitingAtMost(wait time.Duration) GateCommandLine {
-	gate.wait = wait
-	return gate
-}
-
 // checkWait is wait, or CheckWait.
 func (gate GateCommandLine) checkWait() time.Duration {
 	if gate.wait > 0 {

@@ -49,9 +49,6 @@ type InboxEvent struct {
 	Failure json.RawMessage `json:"error"`
 	// Progress is a capability_progress's update.
 	Progress json.RawMessage `json:"progress"`
-	// RequestSentAt is when a contact_accepted's request was sent, in
-	// milliseconds since 1970, when Botropolis knows it.
-	RequestSentAt *int64 `json:"request_sent_at"`
 }
 
 // DecodeInboxEvent reads one line `botropolis inbox` printed.
@@ -86,7 +83,9 @@ func (commandLine BotropolisCommandLine) KeepOnline(runningContext context.Conte
 
 // FollowEvents runs `inbox --follow` until runningContext ends, handing
 // each event to handle, and starting it again after RestartDelay whenever
-// it ends.
+// it ends; report hears why. A line that is not an event ends it too,
+// never skipped: `inbox --follow` starts again after the done position,
+// which it cannot have passed, so no event is lost to a line misread.
 func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Context, handle func(InboxEvent), report func(error)) {
 	var runInbox func() error = func() error {
 		var command *exec.Cmd = commandLine.command(runningContext, "inbox", "--follow")
@@ -104,8 +103,9 @@ func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Con
 			var event InboxEvent
 			var decodeFailure error
 			if event, decodeFailure = DecodeInboxEvent(lines.Bytes()); decodeFailure != nil {
-				report(decodeFailure)
-				continue
+				_ = command.Process.Kill()
+				_ = command.Wait()
+				return decodeFailure
 			}
 			handle(event)
 		}

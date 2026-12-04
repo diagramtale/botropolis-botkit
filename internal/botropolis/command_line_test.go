@@ -92,8 +92,10 @@ func TestAFailedPrivateCommandDoesNotQuoteWhatItSaid(test *testing.T) {
 }
 
 // TestFollowEventsDecodesEachLineAndRestarts follows the stand-in's inbox,
-// a bad line among its events, until the last event; then follows one that
-// ends after its events, and checks it is started again and gives them
+// a bad line after its first event: the bad line ends it, reported
+// without quoting it, and it is started again, giving the first event
+// again rather than skipping the line; then decodes a capability's
+// result; then follows one that ends after its events, and checks it is started again and gives them
 // again, as `inbox --follow` does after the done position.
 func TestFollowEventsDecodesEachLineAndRestarts(test *testing.T) {
 	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
@@ -114,19 +116,34 @@ not json
 	var problems []error
 	var handle func(InboxEvent) = func(event InboxEvent) {
 		received = append(received, event)
-		if event.Identifier == 4 {
+		if len(received) == 2 {
 			cancel()
 		}
 	}
 	var report func(error) = func(problem error) {
 		problems = append(problems, problem)
 	}
+	commandLine.restartDelay = time.Millisecond
 	commandLine.FollowEvents(followContext, handle, report)
-	if len(received) != 2 || received[0].Contact != "p" || received[1].Request != "r-1" || string(received[1].Output) != `{"memory":"m"}` {
-		test.Fatalf("events %+v", received)
+	if len(received) != 2 || received[0].Contact != "p" || received[1].Identifier != 3 {
+		test.Fatalf("the bad line skipped, or not read again from the start: %+v", received)
 	}
-	if len(problems) != 1 {
+	if len(problems) == 0 || strings.Contains(problems[0].Error(), "not json") {
 		test.Fatalf("problems %v", problems)
+	}
+	if err = os.WriteFile(events, []byte(`{"id":4,"type":"capability_result","request":"r-1","output":{"memory":"m"}}`+"\n"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	followContext, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	received = nil
+	var handleOne func(InboxEvent) = func(event InboxEvent) {
+		received = append(received, event)
+		cancel()
+	}
+	commandLine.FollowEvents(followContext, handleOne, report)
+	if len(received) != 1 || received[0].Request != "r-1" || string(received[0].Output) != `{"memory":"m"}` {
+		test.Fatalf("events %+v", received)
 	}
 
 	test.Setenv("STAND_IN_INBOX_ENDS", "1")
@@ -145,8 +162,9 @@ not json
 	var reportEnded func(error) = func(problem error) {
 		ended = append(ended, problem)
 	}
-	commandLine.RestartingAfter(time.Millisecond).FollowEvents(restartContext, handleAgain, reportEnded)
-	if len(again) != 4 || again[2].Identifier != 3 {
+	commandLine.restartDelay = time.Millisecond
+	commandLine.FollowEvents(restartContext, handleAgain, reportEnded)
+	if len(again) != 4 || again[2].Identifier != 4 {
 		test.Fatalf("not given again after a restart: %+v", again)
 	}
 	if strings.Count(recorded(test, "arguments"), "inbox --follow") < 3 {
@@ -174,26 +192,25 @@ func TestTheChatIsReadFromTheHistoryWithThePersonAlone(test *testing.T) {
 		test.Fatal(err)
 	}
 	var messages []HistoryMessage
-	if messages, err = commandLine.History(context.Background(), "person-1", 40, 1000); err != nil {
+	if messages, err = commandLine.Latest(context.Background(), "person-1", 40); err != nil {
 		test.Fatal(err)
 	}
 	if len(messages) != 4 || messages[0].Text != "hello" || messages[0].From != "person-1" || messages[1].Type != MessageQuestion || strings.Join(messages[1].OptionLabels(), "|") != "Mac|iPhone" || strings.Join(messages[2].Picked, "|") != "iPhone" || messages[3].Type != "capability_call" {
 		test.Fatalf("messages %+v", messages)
 	}
-	if recorded(test, "arguments") != "history person-1 --type text,question,answer --last 40 --max-tokens 1000 --profile guide\n" {
+	if recorded(test, "arguments") != "history person-1 --type text,question,answer --last 40 --max-tokens 1099511627776 --profile guide\n" {
 		test.Errorf("arguments %q", recorded(test, "arguments"))
 	}
 	if err = os.WriteFile(filepath.Join(folder, "person-1"), []byte("private words\n"), 0o600); err != nil {
 		test.Fatal(err)
 	}
-	if _, err = commandLine.History(context.Background(), "person-1", 40, 1000); err == nil || strings.Contains(err.Error(), "private words") {
+	if _, err = commandLine.Latest(context.Background(), "person-1", 40); err == nil || strings.Contains(err.Error(), "private words") {
 		test.Errorf("a line that is no message: %v", err)
 	}
 }
 
 // TestTheLatestAreReadWithNoBudgetAndNoLineLimit reads the latest messages
-// with no budget to speak of, one too long for a line of History among
-// them, and counts each one's text and JSON as the CLI does.
+// with no budget to speak of, one longer than any line limit among them.
 func TestTheLatestAreReadWithNoBudgetAndNoLineLimit(test *testing.T) {
 	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
 	var folder string = test.TempDir()
@@ -206,9 +223,6 @@ func TestTheLatestAreReadWithNoBudgetAndNoLineLimit(test *testing.T) {
 	var latest []HistoryMessage
 	if latest, err = commandLine.Latest(context.Background(), "person-1", 3); err != nil || len(latest) != 2 || latest[0].Hash != "m1" || latest[1].Hash != "m2" {
 		test.Fatalf("latest %d, %v", len(latest), err)
-	}
-	if latest[0].Tokens() != (17<<20)/4+8 || latest[1].Tokens() != (2+7+3)/4+8 {
-		test.Errorf("tokens %d, %d", latest[0].Tokens(), latest[1].Tokens())
 	}
 	if !strings.HasPrefix(recorded(test, "arguments"), "history person-1 --type text,question,answer --last 3 --max-tokens 1099511627776 --profile guide\n") {
 		test.Errorf("arguments %q", recorded(test, "arguments"))
@@ -270,7 +284,7 @@ func TestTheLatestRecordIsReadAndANewOneSentHidden(test *testing.T) {
 		test.Fatal(err)
 	}
 	var arguments string = recorded(test, "arguments")
-	var wanted string = strings.Repeat("history person-1 --type trace --from guide-account --last 1 --max-tokens 8000 --profile guide\n", 2+len(others)) +
+	var wanted string = strings.Repeat("history person-1 --type trace --from guide-account --last 1 --max-tokens 1099511627776 --profile guide\n", 2+len(others)) +
 		"send person-1 --trace - --hidden --profile guide\n"
 	if arguments != wanted {
 		test.Errorf("arguments:\n%s\nwanted:\n%s", arguments, wanted)

@@ -92,7 +92,8 @@ func TestAnswersGoThroughOneCheckOneLineEach(test *testing.T) {
 // answer: the answer fails within the wait, and the next answer starts a
 // fresh check, answered.
 func TestACheckThatHangsIsStoppedAndHoldsNoOtherAnswer(test *testing.T) {
-	var gate GateCommandLine = NewGateCommandLine(standIn(test), "https://example.test/gate", sealKey).WaitingAtMost(300 * time.Millisecond)
+	var gate GateCommandLine = NewGateCommandLine(standIn(test), "https://example.test/gate", sealKey)
+	gate.wait = 300 * time.Millisecond
 	defer gate.Stop()
 	test.Setenv("STAND_IN_CHECK_HANGS", "1")
 	var started time.Time = time.Now()
@@ -120,7 +121,8 @@ func TestACheckThatHangsIsStoppedAndHoldsNoOtherAnswer(test *testing.T) {
 // one answer that hangs: a second answer, behind it, fails once its own
 // deadline passes, not when the first one's wait does.
 func TestAnAnswerWaitsForTheCheckNoLongerThanItsDeadline(test *testing.T) {
-	var gate GateCommandLine = NewGateCommandLine(standIn(test), "https://example.test/gate", sealKey).WaitingAtMost(3 * time.Second)
+	var gate GateCommandLine = NewGateCommandLine(standIn(test), "https://example.test/gate", sealKey)
+	gate.wait = 3 * time.Second
 	defer gate.Stop()
 	test.Setenv("STAND_IN_CHECK_HANGS", "1")
 	var first chan error = make(chan error, 1)

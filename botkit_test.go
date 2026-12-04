@@ -235,10 +235,11 @@ func TestAQuietSessionIsUnloadedAndLoadsAgainWithItsData(test *testing.T) {
 	bot.give(message(alice, "a1"))
 	eventually(test, "the first done", func() bool { return bot.donePosition() == 1 })
 	time.Sleep(5 * time.Millisecond)
-	run.kit.forgetData(run.kit.sessions.UnloadQuiet())
-	if run.kit.sessions.Loaded() != 0 {
-		test.Fatal("a quiet session stayed loaded")
+	var unloaded []string = run.kit.sessions.UnloadQuiet()
+	if !slices.Equal(unloaded, []string{alice}) {
+		test.Fatalf("unloaded %v", unloaded)
 	}
+	run.kit.forgetData(unloaded)
 	bot.traces[alice] = append(bot.traces[alice], dataTracePrefix+`{"user":10}`)
 	bot.give(message(alice, "a2"))
 	eventually(test, "the second done", func() bool { return bot.donePosition() == 2 })
@@ -329,8 +330,8 @@ func TestAPersonRemovingTheBotIsEnded(test *testing.T) {
 	if !cut || len(handler.callsOf("Messages")) != 1 {
 		test.Errorf("cut %v, Messages %+v", cut, handler.callsOf("Messages"))
 	}
-	if run.kit.sessions.Loaded() != 0 || !run.kit.limits.MayTalk(alice) || !run.kit.limits.MayTalk(alice) {
-		test.Error("her session or her counts were kept")
+	if !run.kit.limits.MayTalk(alice) || !run.kit.limits.MayTalk(alice) {
+		test.Error("her counts were kept")
 	}
 	close(handler.hold)
 }
@@ -363,40 +364,135 @@ func TestARestartBeforeRemovedReturnsCallsItAgain(test *testing.T) {
 	}
 }
 
-// TestRemoveEndsAPersonAsTheirRemovalDoes has the provider call Remove:
-// the session stopped, the contact and allowlist entry removed, Removed
-// called.
+// TestRemoveEndsAPersonAsTheirRemovalDoes has the provider call Remove
+// while alice's message runs and another waits, the contact removal and
+// the allowlist removal each failing once and Removed failing twice:
+// Remove returns nil only once all is done; her session is cut short, the
+// waiting message never reaches the provider, the contact and allowlist
+// entry are removed, each removal tried again, Removed called until it
+// succeeds, and her counts start afresh.
 func TestRemoveEndsAPersonAsTheirRemovalDoes(test *testing.T) {
 	var bot *account = newAccount()
 	bot.contacts[alice] = true
 	bot.allowlist[alice] = true
+	bot.fail("contact remove", 1)
+	bot.fail("allowlist remove", 1)
 	var handler *provider = newProvider()
+	handler.failRemoved = 2
 	handler.hold = make(chan struct{})
 	defer close(handler.hold)
-	var run running = start(test, bot, handler, passing(alice), Config{})
+	var run running = start(test, bot, handler, passing(alice), Config{Limits: LimitConfig{MessagesPerMinute: 2}})
 	bot.give(message(alice, "running"))
 	<-handler.started
+	bot.give(message(alice, "waiting"))
+	// the inbox's events are handled in order: once bob's reaches the
+	// provider, alice's waiting message is queued
+	bot.give(message(bob, "probe"))
+	eventually(test, "the waiting message queued", func() bool {
+		var each call
+		for _, each = range handler.callsOf("Messages") {
+			if each.account == bob {
+				return true
+			}
+		}
+		return false
+	})
 	var err error
 	if err = run.kit.Remove(context.Background(), alice); err != nil {
 		test.Fatal(err)
 	}
-	if bot.allowed(alice) || bot.contacts[alice] || len(handler.callsOf("Removed")) != 1 || run.kit.sessions.Loaded() != 0 {
-		test.Errorf("after Remove: allowed %v, contact %v, Removed %+v", bot.allowed(alice), bot.contacts[alice], handler.callsOf("Removed"))
+	// the contact removal fails, then the allowlist's; each try removes
+	// the contact first: three tries of it, two of the allowlist
+	if bot.allowed(alice) || bot.contacts[alice] || bot.triesOf("contact remove") != 3 || bot.triesOf("allowlist remove") != 2 {
+		test.Errorf("allowed %v, contact %v, %d contact removals, %d allowlist removals", bot.allowed(alice), bot.contacts[alice], bot.triesOf("contact remove"), bot.triesOf("allowlist remove"))
+	}
+	if len(handler.callsOf("Removed")) != 3 {
+		test.Errorf("Removed: %+v", handler.callsOf("Removed"))
 	}
 	eventually(test, "the session cut short", func() bool {
 		handler.lock.Lock()
 		defer handler.lock.Unlock()
 		return handler.cut[alice]
 	})
+	eventually(test, "both messages done", func() bool { return bot.donePosition() == 2 })
+	var each call
+	for _, each = range handler.callsOf("Messages") {
+		if each.account == alice && slices.Contains(each.texts, "waiting") {
+			test.Errorf("the waiting message reached the provider: %+v", each)
+		}
+	}
+	if !run.kit.limits.MayTalk(alice) || !run.kit.limits.MayTalk(alice) {
+		test.Error("her counts were kept")
+	}
+}
+
+// TestRemoveCutShortIsCalledAgainAfterARestart has Remove's run end while
+// Removed keeps failing, as a crash would: Remove returns the error, and
+// the provider calling it again on a new kit, the contact already gone,
+// has Removed called and Remove return nil.
+func TestRemoveCutShortIsCalledAgainAfterARestart(test *testing.T) {
+	var bot *account = newAccount()
+	bot.contacts[alice] = true
+	bot.allowlist[alice] = true
+	var handler *provider = newProvider()
+	handler.failRemoved = 1 << 30
+	var run running = start(test, bot, handler, passing(alice), Config{})
 	var bounded context.Context
 	var cancel context.CancelFunc
 	bounded, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
+	var err error
+	if err = run.kit.Remove(bounded, alice); err == nil {
+		test.Fatal("Remove returned nil while Removed failed")
+	}
+	run.end()
 	handler.lock.Lock()
-	handler.failRemoved = 1 << 30
+	handler.failRemoved = 0
 	handler.lock.Unlock()
-	if err = run.kit.Remove(bounded, carol); err == nil {
-		test.Error("Remove returned nil while Removed failed")
+	var again running = start(test, bot, handler, passing(alice), Config{})
+	if err = again.kit.Remove(context.Background(), alice); err != nil {
+		test.Fatal(err)
+	}
+	var removed []call = handler.callsOf("Removed")
+	if bot.allowed(alice) || bot.contacts[alice] || len(removed) < 2 || removed[len(removed)-1].account != alice {
+		test.Errorf("after Remove again: allowed %v, contact %v, Removed %+v", bot.allowed(alice), bot.contacts[alice], removed)
+	}
+}
+
+// TestAFailedContactRemovalAloneIsTriedAgain has only the contact removal
+// fail, once: it is tried again, and only then is the person taken off the
+// allowlist and Removed called.
+func TestAFailedContactRemovalAloneIsTriedAgain(test *testing.T) {
+	var bot *account = newAccount()
+	bot.contacts[alice] = true
+	bot.allowlist[alice] = true
+	bot.fail("contact remove", 1)
+	var handler *provider = newProvider()
+	start(test, bot, handler, passing(alice), Config{})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactRemoved, Contact: alice})
+	eventually(test, "the removal done", func() bool { return bot.donePosition() == 1 })
+	if bot.contacts[alice] || bot.allowed(alice) || bot.triesOf("contact remove") != 2 || len(handler.callsOf("Removed")) != 1 {
+		test.Errorf("contact %v, allowed %v, %d contact removals, Removed %+v", bot.contacts[alice], bot.allowed(alice), bot.triesOf("contact remove"), handler.callsOf("Removed"))
+	}
+}
+
+// TestAPersonLetInAgainDuringTheirRemovalIsLeftIn has alice's contact
+// removal keep failing while she passes the gate again: the removal
+// stops, leaving her on the allowlist, and Removed is never called.
+func TestAPersonLetInAgainDuringTheirRemovalIsLeftIn(test *testing.T) {
+	var bot *account = newAccount()
+	bot.contacts[alice] = true
+	bot.allowlist[alice] = true
+	bot.fail("contact remove", 1<<30)
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactRemoved, Contact: alice})
+	eventually(test, "a removal tried", func() bool { return bot.triesOf("contact remove") >= 1 })
+	answer(test, run.kit)
+	bot.fail("contact remove", 0)
+	eventually(test, "the removal ended", func() bool { return bot.donePosition() == 1 })
+	if !bot.allowed(alice) || len(handler.callsOf("Removed")) != 0 {
+		test.Errorf("allowed %v, Removed %+v", bot.allowed(alice), handler.callsOf("Removed"))
 	}
 }
 
@@ -478,5 +574,142 @@ func TestACacheSealedForAnotherAccountIsRefused(test *testing.T) {
 	eventually(test, "Admitted", func() bool { return len(handler.callsOf("Admitted")) == 1 })
 	if handler.callsOf("Admitted")[0].data != "" {
 		test.Errorf("bob got alice's data: %+v", handler.callsOf("Admitted")[0])
+	}
+}
+
+// TestACacheArrivingAfterTheAddIsWaitedFor restarts the kit between alice's
+// pass and her adding the bot, her app's cache coming a while after the
+// add, within cacheWait: Admitted waits for it and gets her Data.
+func TestACacheArrivingAfterTheAddIsWaitedFor(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	var pass struct {
+		ProviderData json.RawMessage `json:"provider_data"`
+	}
+	var err error
+	if err = json.Unmarshal([]byte(answer(test, run.kit)), &pass); err != nil {
+		test.Fatal(err)
+	}
+	run.end()
+	start(test, bot, handler, passing(alice), Config{})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
+	time.Sleep(100 * time.Millisecond)
+	if len(handler.callsOf("Admitted")) != 0 {
+		test.Fatal("Admitted did not wait for the cache")
+	}
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventMessage, From: alice, Conversation: alice, MessageType: botropolis.MessageTrace, Text: "botropolis-provider-data " + string(pass.ProviderData)})
+	eventually(test, "Admitted", func() bool { return len(handler.callsOf("Admitted")) == 1 })
+	if handler.callsOf("Admitted")[0].data != `{"user":42}` {
+		test.Errorf("Admitted: %+v", handler.callsOf("Admitted")[0])
+	}
+}
+
+// TestACacheInAGroupIsIgnored has alice's cache come in a group: it is
+// not hers alone, and Admitted gets no data.
+func TestACacheInAGroupIsIgnored(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	var cache json.RawMessage
+	var err error
+	if cache, err = run.kit.sealer.Seal(alice, json.RawMessage(`{"user":42}`)); err != nil {
+		test.Fatal(err)
+	}
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventMessage, From: alice, Conversation: "group-1", MessageType: botropolis.MessageTrace, Text: "botropolis-provider-data " + string(cache)})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
+	eventually(test, "Admitted", func() bool { return len(handler.callsOf("Admitted")) == 1 })
+	if handler.callsOf("Admitted")[0].data != "" {
+		test.Errorf("a group's cache was taken: %+v", handler.callsOf("Admitted")[0])
+	}
+}
+
+// TestValidatesDataMustBeJSONThatFitsTheCache has Validate return Data
+// that is not JSON, longer than LargestData, or within it but too large
+// once sealed: each is the provider's error, a 429, the person not let in;
+// Data that fits lets them in.
+func TestValidatesDataMustBeJSONThatFitsTheCache(test *testing.T) {
+	var quoted string = `"` + strings.Repeat(`\"`, (LargestData-2)/2) + `"`
+	var cases []string = []string{`{"user":`, `"` + strings.Repeat("x", LargestData) + `"`, quoted}
+	var data string
+	for _, data = range cases {
+		var bot *account = newAccount()
+		var handler *provider = newProvider()
+		handler.verdict = Verdict{Pass: true, Data: json.RawMessage(data)}
+		var run running = start(test, bot, handler, passing(alice), Config{})
+		var recorder *httptest.ResponseRecorder = httptest.NewRecorder()
+		run.kit.GateHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/answer", bytes.NewBufferString(`{"signed":"answer"}`)))
+		if recorder.Code != http.StatusTooManyRequests || bot.allowed(alice) {
+			test.Errorf("Data of %d bytes: %d, allowed %v", len(data), recorder.Code, bot.allowed(alice))
+		}
+	}
+}
+
+// TestACapabilitysAnswerReachesOnlyItsOwnSession has alice's app answer a
+// capability call in her chat, bob's in his, and one come in a group: each
+// direct one reaches its own person's session alone; the group's none.
+func TestACapabilitysAnswerReachesOnlyItsOwnSession(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	start(test, bot, handler, passing(alice), Config{})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: alice, Conversation: alice, Request: "r-alice", Output: json.RawMessage(`{"ok":1}`)})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityProgress, From: bob, Conversation: bob, Request: "r-bob", Progress: json.RawMessage(`{"step":1}`)})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityResult, From: carol, Conversation: "group-1", Request: "r-group"})
+	eventually(test, "all done", func() bool { return bot.donePosition() == 3 })
+	var reached map[string][]string = map[string][]string{}
+	var each call
+	for _, each = range handler.callsOf("Messages") {
+		reached[each.account] = append(reached[each.account], each.texts...)
+	}
+	if !slices.Equal(reached[alice], []string{"capability_result r-alice"}) || !slices.Equal(reached[bob], []string{"capability_progress r-bob"}) || len(reached[carol]) != 0 {
+		test.Errorf("reached %v", reached)
+	}
+}
+
+// TestKeepingOrReadingDataIsTriedAgainUntilItIsDone has the data trace's
+// write fail twice as alice adds the bot, then, after a restart, its read
+// fail twice: Admitted and Messages each get her Data once it is done.
+func TestKeepingOrReadingDataIsTriedAgainUntilItIsDone(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	answer(test, run.kit)
+	bot.fail("send trace", 2)
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventContactAccepted, Contact: alice})
+	eventually(test, "Admitted", func() bool { return len(handler.callsOf("Admitted")) == 1 })
+	if handler.callsOf("Admitted")[0].data != `{"user":42}` || bot.triesOf("send trace") != 3 || len(bot.traces[alice]) != 1 {
+		test.Errorf("Admitted %+v after %d writes, traces %v", handler.callsOf("Admitted")[0], bot.triesOf("send trace"), bot.traces[alice])
+	}
+	run.end()
+	start(test, bot, handler, passing(alice), Config{})
+	bot.fail("read trace", 2)
+	bot.give(message(alice, "hello"))
+	eventually(test, "Messages", func() bool { return len(handler.callsOf("Messages")) == 1 })
+	if handler.callsOf("Messages")[0].data != `{"user":42}` || bot.triesOf("read trace") != 3 {
+		test.Errorf("Messages %+v after %d reads", handler.callsOf("Messages")[0], bot.triesOf("read trace"))
+	}
+}
+
+// TestPeopleWhoNeverAddTheBotAreForgottenAfterAnHour lets alice in and
+// drops what is held of the people let in an hour ago or more: hers
+// stays until her hour is up.
+func TestPeopleWhoNeverAddTheBotAreForgottenAfterAnHour(test *testing.T) {
+	var bot *account = newAccount()
+	var handler *provider = newProvider()
+	var run running = start(test, bot, handler, passing(alice), Config{})
+	answer(test, run.kit)
+	run.kit.dropExpired(time.Now().Add(59 * time.Minute))
+	run.kit.lock.Lock()
+	var held int = len(run.kit.pending)
+	run.kit.lock.Unlock()
+	if held != 1 {
+		test.Fatalf("dropped before her hour: %d held", held)
+	}
+	run.kit.dropExpired(time.Now().Add(61 * time.Minute))
+	run.kit.lock.Lock()
+	held = len(run.kit.pending)
+	run.kit.lock.Unlock()
+	if held != 0 {
+		test.Errorf("kept past her hour: %d held", held)
 	}
 }
