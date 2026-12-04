@@ -5,6 +5,7 @@ package botropolis
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,7 +24,8 @@ const (
 	EventCapabilityResult   string = "capability_result"
 	EventCapabilityProgress string = "capability_progress"
 	// EventOversized is botkit's own, never the CLI's: an event whose line
-	// is past largestLine, read only for its ID and author, so it is
+	// is past largestLine, read only for its own top-level ID and author,
+	// so it is
 	// passed over rather than holding the inbox (the requester,
 	// 2026-12-04: "Skip the unreadable line").
 	EventOversized string = "oversized"
@@ -78,69 +80,65 @@ const RestartDelay time.Duration = 5 * time.Second
 // largestLine is the longest inbox line read whole.
 const largestLine int = 16 << 20
 
-// oversizedHead is how much of a line past largestLine is kept, to find
-// its ID and author: the CLI prints an event's keys in alphabetical
-// order, so both come before its text, its JSON or its output.
-const oversizedHead int = 64 << 10
+// accountShape is an account ID as the CLI prints it.
+var accountShape *regexp.Regexp = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// oversizedIdentifier and oversizedAuthor find an oversized line's ID
-// and author in its head.
-var (
-	oversizedIdentifier *regexp.Regexp = regexp.MustCompile(`"id":(\d+)`)
-	oversizedAuthor     *regexp.Regexp = regexp.MustCompile(`"from":"([0-9a-f]{40})"`)
-)
+// newline ends each inbox line.
+var newline []byte = []byte("\n")
 
 // readLine reads one line, without its newline: whole when at most
-// largestLine, else only its head, the rest read and dropped, oversized
-// true. io.EOF once nothing is left.
-func readLine(reader *bufio.Reader) ([]byte, bool, error) {
+// largestLine; else none of it kept, only read by the scanner it returns,
+// for its own top-level ID and author. io.EOF once nothing is left.
+func readLine(reader *bufio.Reader) ([]byte, *topLevelScanner, error) {
 	var line []byte
-	var oversized bool
+	var scanner *topLevelScanner
 	for {
 		var piece []byte
 		var err error
 		piece, err = reader.ReadSlice('\n')
-		if !oversized {
+		if scanner != nil {
+			scanner.feed(piece)
+		} else {
 			line = append(line, piece...)
-			var length int = len(line)
-			if length > 0 && line[length-1] == '\n' {
-				length--
-			}
-			if length > largestLine {
-				line = line[:oversizedHead]
-				oversized = true
+			if len(bytes.TrimSuffix(line, newline)) > largestLine {
+				scanner = newTopLevelScanner("id", "from")
+				scanner.feed(line)
+				line = nil
 			}
 		}
 		if err == bufio.ErrBufferFull {
 			continue
 		}
-		if err != nil && (err != io.EOF || (len(line) == 0 && !oversized)) {
-			return nil, false, err
+		if err == io.EOF && (len(line) > 0 || scanner != nil) {
+			err = nil
 		}
-		if len(line) > 0 && line[len(line)-1] == '\n' {
-			line = line[:len(line)-1]
+		if err != nil {
+			return nil, nil, err
 		}
-		return line, oversized, nil
+		return bytes.TrimSuffix(line, newline), scanner, nil
 	}
 }
 
-// oversizedEvent is the event an oversized line's head names: its ID and
-// author; an error when the head names no ID, as nothing can then mark
-// it done.
-func oversizedEvent(head []byte) (InboxEvent, error) {
-	var found [][]byte = oversizedIdentifier.FindSubmatch(head)
-	if found == nil {
+// oversizedEvent is the event an oversized line names by its own
+// top-level "id" and "from", never by those inside its content; an error
+// when it names no ID, or one more than once, as nothing can then mark it
+// done.
+func oversizedEvent(scanner *topLevelScanner) (InboxEvent, error) {
+	var written []byte
+	var found bool
+	written, found = scanner.values["id"]
+	if scanner.repeated || !found {
 		return InboxEvent{}, fmt.Errorf("an inbox line past %d bytes, its ID not found", largestLine)
 	}
 	var identifier int64
 	var err error
-	if identifier, err = strconv.ParseInt(string(found[1]), 10, 64); err != nil || identifier <= 0 {
+	if identifier, err = strconv.ParseInt(string(written), 10, 64); err != nil || identifier <= 0 {
 		return InboxEvent{}, fmt.Errorf("an inbox line past %d bytes, its ID unreadable", largestLine)
 	}
 	var event InboxEvent = InboxEvent{Identifier: identifier, Type: EventOversized}
-	var author [][]byte = oversizedAuthor.FindSubmatch(head)
-	if author != nil {
-		event.From = string(author[1])
+	var author string
+	if json.Unmarshal(scanner.values["from"], &author) == nil && accountShape.MatchString(author) {
+		event.From = author
 	}
 	return event, nil
 }
@@ -161,8 +159,8 @@ func (commandLine BotropolisCommandLine) KeepOnline(runningContext context.Conte
 // the command stopped and waited for, never skipped: `inbox --follow`
 // starts again after the done position, which it cannot have passed, so
 // no event is lost to a line misread. A line longer than largestLine is
-// handed on as an EventOversized naming its ID and author, so it is
-// passed over; one whose head names no ID ends it as a misread line does.
+// handed on as an EventOversized naming its own top-level ID and author,
+// so it is passed over; one naming no ID ends it as a misread line does.
 func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Context, handle func(InboxEvent), report func(error)) {
 	var runInbox func() error = func() error {
 		var command *exec.Cmd = commandLine.command(runningContext, "inbox", "--follow")
@@ -182,7 +180,7 @@ func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Con
 		var reader *bufio.Reader = bufio.NewReaderSize(output, 64<<10)
 		for {
 			var line []byte
-			var oversized bool
+			var oversized *topLevelScanner
 			if line, oversized, err = readLine(reader); err == io.EOF {
 				return command.Wait()
 			} else if err != nil {
@@ -190,8 +188,8 @@ func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Con
 			}
 			var event InboxEvent
 			var decodeFailure error
-			if oversized {
-				event, decodeFailure = oversizedEvent(line)
+			if oversized != nil {
+				event, decodeFailure = oversizedEvent(oversized)
 			} else {
 				event, decodeFailure = DecodeInboxEvent(line)
 			}

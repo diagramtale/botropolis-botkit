@@ -200,9 +200,8 @@ What it is: everything between "both valid" and the first message.
   it online (`listen`). A `listen` or `inbox --follow` that ends is
   started again after 5 seconds, each end logged at Error to
   `Config.Log`, botkit's one way to tell the provider of a failure it
-  recovers from itself: approved by the requester (2026-12-04), in the
-  question they answered *"Skip the unreadable line"*, which said it
-  stays as built.
+  recovers from itself. **Proposed**, put to the requester
+  (2026-12-04).
 - Once the person's app has added the bot, botkit makes their session and
   calls `Admitted`, where the provider greets them.
 
@@ -260,12 +259,14 @@ type Handler interface {
   cannot read ends `inbox --follow`, which starts again after the done
   position, rather than being skipped. An event past 16 MiB (a person
   can send one, as Botropolis takes messages up to 64 MB) is the one
-  exception, so it cannot hold the inbox: botkit reads only its start,
-  for its event number and author, logs an Error naming the person's
-  account, and moves the done position past it; only that event is lost,
-  and the `Handler` never hears of it. One whose start names no event
-  number ends `inbox --follow` as an unreadable line does. Decided by the
-  requester (2026-12-04): *"Skip the unreadable line"*.
+  exception, so it cannot hold the inbox: botkit reads it through,
+  keeping none of it but its own top-level event number and author, never
+  those a sender writes inside its content, logs an Error naming the
+  person's account and the event, and moves the done position past it;
+  only that event is lost, and the `Handler` never hears of it. One that
+  names no event number of its own, or names it twice, ends
+  `inbox --follow` as an unreadable line does. Decided by the requester
+  (2026-12-04): *"Skip the unreadable line"*.
 - Tested: two people writing at once, each session sees only its own
   messages and history, and model output naming another account cannot
   send to it.

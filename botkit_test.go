@@ -837,17 +837,41 @@ func (log *lockedLog) String() string {
 	return log.written.String()
 }
 
-// TestListenEndingIsLoggedAsAnError has listen end as the run starts: the
-// provider's Config.Log gets an Error naming it, as botkit-design.md says.
-func TestListenEndingIsLoggedAsAnError(test *testing.T) {
-	var bot *account = newAccount()
-	bot.listenEnds = true
-	var logged *lockedLog = &lockedLog{}
-	start(test, bot, newProvider(), passing(alice), Config{Log: slog.New(slog.NewTextHandler(logged, nil))})
-	var told func() bool = func() bool {
-		return strings.Contains(logged.String(), `level=ERROR`) && strings.Contains(logged.String(), "botropolis listen ended")
+// TestListenOrTheInboxEndingIsLoggedAsAnError has listen, then `inbox
+// --follow`, end as the run starts: the provider's Config.Log gets an
+// Error naming it, as botkit-design.md says.
+func TestListenOrTheInboxEndingIsLoggedAsAnError(test *testing.T) {
+	var ending string
+	for _, ending = range []string{"listen", "inbox --follow"} {
+		var bot *account = newAccount()
+		bot.listenEnds = ending == "listen"
+		bot.inboxEnds = ending == "inbox --follow"
+		var logged *lockedLog = &lockedLog{}
+		start(test, bot, newProvider(), passing(alice), Config{Log: slog.New(slog.NewTextHandler(logged, nil))})
+		var told func() bool = func() bool {
+			return strings.Contains(logged.String(), `level=ERROR`) && strings.Contains(logged.String(), "botropolis "+ending+" ended")
+		}
+		eventually(test, ending+"'s end logged as an Error", told)
 	}
-	eventually(test, "listen's end logged as an Error", told)
+}
+
+// TestTheQuietAreLookedForByATickerOfTheUnloadPeriod checks the ticker
+// unloadQuiet starts ticks every unloadPeriod of the QuietAfter set.
+func TestTheQuietAreLookedForByATickerOfTheUnloadPeriod(test *testing.T) {
+	var kit *Kit = newKit(Config{Sessions: SessionConfig{QuietAfter: 90 * time.Second}}, newProvider(), newAccount(), passing(alice))
+	var periods []time.Duration
+	kit.tickerFor = func(period time.Duration) *time.Ticker {
+		periods = append(periods, period)
+		return time.NewTicker(period)
+	}
+	var ended context.Context
+	var end context.CancelFunc
+	ended, end = context.WithCancel(context.Background())
+	end()
+	kit.unloadQuiet(ended)
+	if len(periods) != 1 || periods[0] != 45*time.Second {
+		test.Fatalf("the ticker ticks every %v", periods)
+	}
 }
 
 // TestAnEventTooLargeToReadIsLoggedAndPassedOver gives an event too large
@@ -860,7 +884,7 @@ func TestAnEventTooLargeToReadIsLoggedAndPassedOver(test *testing.T) {
 	start(test, bot, handler, passing(alice), Config{Log: slog.New(slog.NewTextHandler(logged, nil))})
 	bot.give(botropolis.InboxEvent{Type: botropolis.EventOversized, From: alice})
 	var passedOver func() bool = func() bool {
-		return bot.donePosition() == 1 && strings.Contains(logged.String(), "level=ERROR") && strings.Contains(logged.String(), "too large to read") && strings.Contains(logged.String(), alice)
+		return bot.donePosition() == 1 && strings.Contains(logged.String(), "level=ERROR") && strings.Contains(logged.String(), "too large to read") && strings.Contains(logged.String(), alice) && strings.Contains(logged.String(), "event=1")
 	}
 	eventually(test, "the event logged as an Error and passed over", passedOver)
 	if len(handler.callsOf("Messages")) != 0 {

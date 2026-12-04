@@ -193,6 +193,8 @@ type Kit struct {
 	retry    time.Duration
 	// cacheWait is how long Admitted waits for a person's cache.
 	cacheWait time.Duration
+	// tickerFor starts the ticker unloadQuiet looks for quiet sessions by.
+	tickerFor func(period time.Duration) *time.Ticker
 
 	lock sync.Mutex
 	// self is the bot's account ID, once Run has read it.
@@ -254,7 +256,7 @@ func httpsAddress(address string) error {
 // newKit is New, with the bot's account and the gate's commands given.
 func newKit(config Config, handler Handler, bot botAccount, gateCommands gateCommands) *Kit {
 	config = withDefaults(config)
-	var kit *Kit = &Kit{config: config, handler: handler, bot: bot, gate: gateCommands, log: config.Log, retry: firstRetry, cacheWait: cacheWait, pending: map[string]waiting{}, arriving: map[string]chan struct{}{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
+	var kit *Kit = &Kit{config: config, handler: handler, bot: bot, gate: gateCommands, log: config.Log, retry: firstRetry, cacheWait: cacheWait, tickerFor: time.NewTicker, pending: map[string]waiting{}, arriving: map[string]chan struct{}{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
 	kit.base, kit.stop = context.WithCancel(context.Background())
 	kit.limits = limits.NewLimits(config.Limits.AdmissionsPerHour, config.Limits.ChallengesPerMinute, config.Limits.AllChallengesPerMinute, config.Limits.MessagesPerMinute)
 	kit.ledger = inbox.NewLedger(bot, config.Log)
@@ -431,7 +433,7 @@ func unloadPeriod(quietAfter time.Duration) time.Duration {
 // unloadQuiet unloads quiet sessions, and drops the data of people let
 // in who never added the bot, every unloadPeriod, until callContext ends.
 func (kit *Kit) unloadQuiet(callContext context.Context) {
-	var ticker *time.Ticker = time.NewTicker(unloadPeriod(kit.config.Sessions.QuietAfter))
+	var ticker *time.Ticker = kit.tickerFor(unloadPeriod(kit.config.Sessions.QuietAfter))
 	defer ticker.Stop()
 	for {
 		select {

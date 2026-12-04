@@ -175,14 +175,14 @@ Documentation here is **visual-first**. When a structure, flow, or set of relati
 **Format — the project's drawing.** Every diagram lives in botkit's
 drawing on Diagram Tale, one frame per diagram (`CLAUDE.md` lists it).
 A doc links to the drawing and names the frame; docs carry no Mermaid or
-image diagrams. Adapted for botkit by onboarding-bot-100 (2026-12-04),
-under the requester's *"Adapt them to botkit"*: freechat keeps two
-drawings, one for its architecture and one for the rest; botkit has one
-drawing of its own, so both kinds of diagram are its frames. The owner,
-of freechat's architecture drawing (2026-11-08): *"all of our
-architecture diagram should be maintained in this drawing"*. The owner (2026-11-04): *"with diagramtale drawing, we don't need
-mermaid diagrams"*. Reserve image files (in an `assets/` folder beside the
-doc) for screenshots.
+image diagrams. What was adapted from freechat, under the requester's
+*"Adapt them to botkit"* (2026-12-04): freechat keeps two drawings, one
+for its architecture and one for the rest; botkit has one drawing of its
+own, so both kinds of diagram are its frames. The owner, of freechat's
+architecture drawing (2026-11-08): *"all of our architecture diagram
+should be maintained in this drawing"*. The owner (2026-11-04): *"with
+diagramtale drawing, we don't need mermaid diagrams"*. Reserve image
+files (in an `assets/` folder beside the doc) for screenshots.
 
 **Diagram types** (as frames of the drawing):
 - **C4 (architecture, by zoom):** *Context* (the system among its users and external systems) → *Container* (deployable/runtime units and how they communicate) → *Component* (a container's internal modules). Include the levels that carry meaning; the *Code* level is generated on demand from the IDE, not hand-kept.

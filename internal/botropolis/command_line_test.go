@@ -369,13 +369,14 @@ func TestALineTooLongToReadIsPassedOverNamingItsNumberAndAuthor(test *testing.T)
 }
 
 // TestALineTooLongNamingNoNumberStopsTheInbox follows an inbox whose line
-// past largestLine names no ID: nothing could mark it done, so the
+// past largestLine names no ID of its own, only one inside its content:
+// nothing could mark it done, so the
 // command is stopped and waited for, the line reported each time it is
 // met, and the event after it never given.
 func TestALineTooLongNamingNoNumberStopsTheInbox(test *testing.T) {
 	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
 	var events string = filepath.Join(test.TempDir(), "events")
-	var long string = `{"text":"` + strings.Repeat("x", largestLine) + `","id":4}`
+	var long string = `{"content":{"id":4},"text":"` + strings.Repeat("x", largestLine) + `"}`
 	var err error = os.WriteFile(events, []byte(`{"id":3,"type":"contact_removed","contact":"p"}
 `+long+`
 {"id":5,"type":"contact_removed","contact":"q"}

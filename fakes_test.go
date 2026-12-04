@@ -54,8 +54,10 @@ type account struct {
 	// record are every event given, so a later FollowEvents gives again
 	// those past the done position.
 	record []botropolis.InboxEvent
-	// listenEnds has KeepOnline report listen ending.
+	// listenEnds has KeepOnline report listen ending, and inboxEnds
+	// FollowEvents report `inbox --follow` ending.
 	listenEnds bool
+	inboxEnds  bool
 }
 
 // newAccount is an account with nothing in it.
@@ -218,10 +220,15 @@ func (bot *account) KeepOnline(runningContext context.Context, report func(error
 	<-runningContext.Done()
 }
 
-// FollowEvents gives every recorded event past the done position, then
-// each new one, until the run ends.
-func (bot *account) FollowEvents(runningContext context.Context, handle func(botropolis.InboxEvent), _ func(error)) {
+// FollowEvents reports `inbox --follow` ending once, when inboxEnds is
+// set, as the command line does before starting it again; then gives
+// every recorded event past the done position, then each new one, until
+// the run ends.
+func (bot *account) FollowEvents(runningContext context.Context, handle func(botropolis.InboxEvent), report func(error)) {
 	bot.lock.Lock()
+	if bot.inboxEnds {
+		report(errors.New("botropolis inbox --follow ended: exit status 1"))
+	}
 	var events chan botropolis.InboxEvent = make(chan botropolis.InboxEvent, 100)
 	bot.events = events
 	var replay []botropolis.InboxEvent

@@ -106,17 +106,41 @@ func TestEveryExportedItemHasADocstring(test *testing.T) {
 }
 
 // TestEveryVariableHasItsTypeWritten refuses `:=` but in a type switch,
-// which Go writes no other way, and a `var` or `const` with no type.
+// which Go writes no other way and whose switch carries a `// type
+// inferred: <why>` comment on the line before it, and a `var` or `const`
+// with no type.
 func TestEveryVariableHasItsTypeWritten(test *testing.T) {
 	var path string
 	for _, path = range goFiles(test) {
-		var file *ast.File = parsed(test, path)
+		var files *token.FileSet = token.NewFileSet()
+		var file *ast.File
+		var err error
+		if file, err = parser.ParseFile(files, path, nil, parser.ParseComments); err != nil {
+			test.Fatal(err)
+		}
+		var reasoned map[int]bool = map[int]bool{}
+		var group *ast.CommentGroup
+		for _, group = range file.Comments {
+			var comment *ast.Comment
+			for _, comment = range group.List {
+				if strings.HasPrefix(comment.Text, "// type inferred: ") {
+					reasoned[files.Position(comment.Slash).Line] = true
+				}
+			}
+		}
 		var typeSwitchBindings map[ast.Node]bool = map[ast.Node]bool{}
 		var inspect func(node ast.Node) bool = func(node ast.Node) bool {
 			var typeSwitch *ast.TypeSwitchStmt
 			var isTypeSwitch bool
 			if typeSwitch, isTypeSwitch = node.(*ast.TypeSwitchStmt); isTypeSwitch {
 				typeSwitchBindings[typeSwitch.Assign] = true
+				var binding *ast.AssignStmt
+				var binds bool
+				binding, binds = typeSwitch.Assign.(*ast.AssignStmt)
+				var line int = files.Position(typeSwitch.Switch).Line
+				if binds && binding.Tok == token.DEFINE && !reasoned[line-1] {
+					test.Errorf("%s:%d: a type switch's variable with no // type inferred: comment on the line before", path, line)
+				}
 			}
 			var assignment *ast.AssignStmt
 			var isAssignment bool
