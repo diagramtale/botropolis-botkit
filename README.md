@@ -52,7 +52,11 @@ retired seal key accepted for an hour after a restart
 secrets*).
 
 `myHandler` implements `botkit.Handler`: `Validate`, `Admitted`,
-`Messages` and `Removed`. [`examples/echo`](examples/echo/main.go) is a
+`Messages` and `Removed`. `Config.Events` and `Kit.Handle` register a
+handler by event type, such as a capability's result, run as each
+arrives, beside `Messages`
+([`docs/bot-developer-guide.html`](docs/bot-developer-guide.html), *Event
+handlers by type*). [`examples/echo`](examples/echo/main.go) is a
 whole bot.
 
 botkit needs a `botropolis` CLI whose `gate challenge` takes `--pages`
