@@ -41,7 +41,7 @@ ol.flow > li { margin: 10px 0; }
 <li><a href="#pages">Your pages and the app</a></li>
 <li><a href="#questions">Example 1: questions as pages</a></li>
 <li><a href="#google">Example 2: Google sign-in as pages</a></li>
-<li><a href="#limits">Limits, and what the examples cannot do today</a></li>
+<li><a href="#limits">Limits, and what the examples cannot do</a></li>
 </ol>
 </nav>
 
@@ -108,10 +108,10 @@ err = kit.ChangePassword(ctx, newPassword)
 err = kit.RotateSealKey(newSealKey)</code></pre>
 <table>
 <tr><th>Call</th><th>What botkit does</th><th>Your next start</th></tr>
-<tr><td><code>ChangePassword</code></td><td>Locks the bot's keys under the new password, opening them with the one it runs with: you never give the old one. It runs every later command, and restarts its own <code>listen</code> and <code>inbox --follow</code>, with the new password. From then on the old password opens nothing. Calling it again with the same password changes nothing.</td><td><code>Config.Password</code> is the new password.</td></tr>
+<tr><td><code>ChangePassword</code></td><td>Locks the bot's keys under the new password, opening them with the one it runs with: you never give the old one. It stops its own <code>listen</code> and <code>inbox --follow</code> for that moment, then runs every later command, and starts them again at once, with the new password; messages that arrive meanwhile wait and are delivered. From then on the old password opens nothing. Calling it again with the same password changes nothing. If it returns an error, the keys may or may not have changed: call it again with the same new password, which finishes the change or makes it.</td><td><code>Config.Password</code> is the new password.</td></tr>
 <tr><td><code>RotateSealKey</code></td><td>Seals every new challenge and every person's <code>Data</code> under the new key. For an hour it still accepts what was sealed under the old key (a challenge lasts 2 minutes, <code>Data</code> waits in the app at most an hour), each challenge once only, then drops the old key by itself.</td><td><code>Config.SealKey</code> is the new key. Starting again within that hour, set <code>Config.PreviousSealKey</code> to the old key, so it is still accepted for an hour after the start.</td></tr>
 </table>
-<div class="note">Save the new secret before you call. Then the change can never lock you out: the keys are rewritten in one write, so a crash leaves them under the old password or the new one, and you hold both. While the bot is stopped, only its current password opens its keys: start it with that one, then change it. And if the profile's folder leaked together with the old password, treat the bot account's keys as exposed: a new password does not undo that.</div>
+<div class="note">Save the new secret before you call. Then the change can never lock you out: the keys are rewritten in one transaction, so a crash leaves them under the old password or the new one, and you hold both. While the bot is stopped, only its current password opens its keys: start it with that one, then change it. And if the profile's folder leaked together with the old password, treat the bot account's keys as exposed: a new password does not undo that.</div>
 
 <h3>Your Handler</h3>
 <pre><code>type Handler interface {
@@ -280,7 +280,7 @@ func (bot acme) Removed(ctx context.Context, account string) error {
 }</code></pre>
 <div class="note">The sign-in code is the one thing that ties the Google sign-in to the Botropolis account, so keep it secret, single-use and short-lived. The account that signs it first, in its answer, gets the Google profile. The same pattern works for any sign-in or check done on another site: Microsoft, GitHub, a payment.</div>
 
-<h2 id="limits">6. Limits, and what the examples cannot do today</h2>
+<h2 id="limits">6. Limits, and what the examples cannot do</h2>
 <table>
 <tr><th>Limit</th><th>Value</th></tr>
 <tr><td>What pages gather</td><td>A JSON object, at most 8 KiB.</td></tr>

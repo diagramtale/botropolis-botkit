@@ -45,12 +45,16 @@ func (gate *keyedGate) Challenge(_ context.Context, account string, _ string) (j
 	return said, nil
 }
 
-// Check lets through an answer sealed under the gate's key, once.
+// Check lets through an answer sealed under the gate's key, once; once
+// stopped, it fails, as the CLI's does.
 func (gate *keyedGate) Check(_ context.Context, answer []byte) (botropolis.GateChecked, error) {
 	var read keyedAnswer
 	_ = json.Unmarshal(answer, &read)
 	gate.lock.Lock()
 	defer gate.lock.Unlock()
+	if gate.stopped {
+		return botropolis.GateChecked{}, botropolis.ErrCheckStopped
+	}
 	if read.Key != gate.key {
 		return botropolis.GateChecked{Refused: refusedSeal}, nil
 	}
@@ -83,6 +87,16 @@ func (gates *keyedGates) gateFor(key string) gateCommands {
 	return started
 }
 
+// isStopped says whether the gate for key was stopped.
+func (gates *keyedGates) isStopped(key string) bool {
+	gates.lock.Lock()
+	var gate *keyedGate = gates.started[key]
+	gates.lock.Unlock()
+	gate.lock.Lock()
+	defer gate.lock.Unlock()
+	return gate.stopped
+}
+
 // answerUnder is an answer to challenge, sealed under key.
 func answerUnder(key string, challenge string) []byte {
 	var said []byte
@@ -100,16 +114,25 @@ func TestARotatedKeyAcceptsTheOldOneForAnHourEachChallengeOnce(test *testing.T) 
 	var now time.Time = time.Now()
 	keys.clock = func() time.Time { return now }
 	var callContext context.Context = context.Background()
+	var checked botropolis.GateChecked
+	checked, _ = keys.Check(callContext, answerUnder(oldKey, "before"))
+	if !checked.Passed {
+		test.Fatalf("a challenge refused before the rotation: %+v", checked)
+	}
 	var err error
 	if err = keys.rotate(newKey); err != nil {
 		test.Fatal(err)
+	}
+	// the old key keeps its check, and the challenges it let through
+	checked, _ = keys.Check(callContext, answerUnder(oldKey, "before"))
+	if checked.Passed || checked.Refused != "taken" {
+		test.Fatalf("a challenge let through before the rotation let through again: %+v", checked)
 	}
 	var challenge json.RawMessage
 	challenge, _ = keys.Challenge(callContext, alice, "")
 	if !strings.Contains(string(challenge), newKey) {
 		test.Fatalf("a new challenge not under the new key: %s", challenge)
 	}
-	var checked botropolis.GateChecked
 	checked, _ = keys.Check(callContext, answerUnder(oldKey, "one"))
 	if !checked.Passed {
 		test.Fatalf("an old challenge refused after the rotation: %+v", checked)
@@ -161,6 +184,59 @@ func TestACacheUnderTheOldKeyOpensForAnHour(test *testing.T) {
 	var unrotated *sealKeys = newSealKeys(newKey, "", gates.gateFor)
 	if _, err = unrotated.Open(alice, trace); err == nil {
 		test.Fatal("a cache under another key opened with no previous key")
+	}
+}
+
+// TestAChallengeUnderAnotherKeyIsRefusedWithNoPreviousKey starts with no
+// previous key: a challenge sealed under any other key is refused for its
+// seal.
+func TestAChallengeUnderAnotherKeyIsRefusedWithNoPreviousKey(test *testing.T) {
+	var gates *keyedGates = &keyedGates{started: map[string]*keyedGate{}}
+	var keys *sealKeys = newSealKeys(newKey, "", gates.gateFor)
+	var checked botropolis.GateChecked
+	var err error
+	checked, err = keys.Check(context.Background(), answerUnder(oldKey, "one"))
+	if err != nil || checked.Passed || checked.Refused != refusedSeal {
+		test.Fatalf("a challenge under another key: %+v, %v", checked, err)
+	}
+}
+
+// TestAnAnswerRacingThePreviousKeysEndIsRefused has the previous key's
+// check stopped between the answer finding the key accepted and checking
+// under it: the answer is refused for its seal, and the check is not
+// started again.
+func TestAnAnswerRacingThePreviousKeysEndIsRefused(test *testing.T) {
+	var gates *keyedGates = &keyedGates{started: map[string]*keyedGate{}}
+	var keys *sealKeys = newSealKeys(newKey, oldKey, gates.gateFor)
+	gates.started[oldKey].Stop()
+	var checked botropolis.GateChecked
+	var err error
+	checked, err = keys.Check(context.Background(), answerUnder(oldKey, "one"))
+	if err != nil || checked.Passed || checked.Refused != refusedSeal {
+		test.Fatalf("an answer under a stopped previous key: %+v, %v", checked, err)
+	}
+}
+
+// TestTheRetiredKeysCheckIsStoppedOnceItsHourIsUp runs the Kit's
+// unloading with the previous key's hour up: its check is stopped, the
+// current one's left running.
+func TestTheRetiredKeysCheckIsStoppedOnceItsHourIsUp(test *testing.T) {
+	var gates *keyedGates = &keyedGates{started: map[string]*keyedGate{}}
+	var config Config = Config{SealKey: newKey, PreviousSealKey: oldKey, Sessions: SessionConfig{QuietAfter: time.Hour}}
+	var kit *Kit = newKit(config, newProvider(), newAccount(), gates.gateFor)
+	kit.keys.clock = func() time.Time { return time.Now().Add(providerdata.Lifetime) }
+	kit.tickerFor = func(time.Duration) *time.Ticker { return time.NewTicker(time.Millisecond) }
+	var unloading context.Context
+	var stop context.CancelFunc
+	unloading, stop = context.WithCancel(context.Background())
+	defer stop()
+	go kit.unloadQuiet(unloading)
+	var retiredStopped func() bool = func() bool {
+		return gates.isStopped(oldKey)
+	}
+	eventually(test, "the retired key's check stopped", retiredStopped)
+	if gates.isStopped(newKey) {
+		test.Error("the current key's check stopped")
 	}
 }
 

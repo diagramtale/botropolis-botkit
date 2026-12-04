@@ -147,18 +147,29 @@ func (keys *sealKeys) Challenge(callContext context.Context, account string, pag
 // Check checks answer under the current key, and, refused for its seal,
 // under the previous key while it is accepted (gate.Checker). A challenge
 // opens under one key only, so each key's check, keeping the challenges
-// it has let through, still lets each through once.
+// it has let through, still lets each through once. A key's check
+// stopped meanwhile, by a rotation or the previous key's time running
+// out, is never started again: under the key current now, the answer is
+// checked again; under the previous one, it is refused for its seal.
 func (keys *sealKeys) Check(callContext context.Context, answer []byte) (botropolis.GateChecked, error) {
 	var checked botropolis.GateChecked
 	var err error
-	if checked, err = keys.now().gate.Check(callContext, answer); err != nil || checked.Passed || checked.Refused != refusedSeal {
+	checked, err = keys.now().gate.Check(callContext, answer)
+	if errors.Is(err, botropolis.ErrCheckStopped) {
+		checked, err = keys.now().gate.Check(callContext, answer)
+	}
+	if err != nil || checked.Passed || checked.Refused != refusedSeal {
 		return checked, err
 	}
 	var previous *sealingKey = keys.accepted()
 	if previous == nil {
 		return checked, nil
 	}
-	return previous.gate.Check(callContext, answer)
+	var underPrevious botropolis.GateChecked
+	if underPrevious, err = previous.gate.Check(callContext, answer); errors.Is(err, botropolis.ErrCheckStopped) {
+		return checked, nil
+	}
+	return underPrevious, err
 }
 
 // Seal seals data for account under the current key.

@@ -166,13 +166,26 @@ func (commandLine BotropolisCommandLine) Done(callContext context.Context, event
 
 // ChangePassword locks the profile's keys under newPassword with `account
 // password`, the new password in BOTROPOLIS_NEW_PASSWORD, opened with the
-// current one; then runs every later command with newPassword, starting
-// `listen` and `inbox --follow` again with it at once. No command runs
-// meanwhile. Keys already under newPassword are left as they are.
+// current one; then runs every later command with newPassword. `listen`
+// and `inbox --follow` are stopped first, as a running `listen` would
+// lock the keys under the old password again when it next saves them,
+// and started again at once; no other command runs meanwhile. Keys
+// already under newPassword are left as they are. A change that fails
+// after the keys were written, its Keychain update failing or its time
+// running out, is found by asking again with newPassword as the current
+// one, and taken as made.
 func (commandLine BotropolisCommandLine) ChangePassword(callContext context.Context, newPassword string) error {
+	var environment []string = []string{"BOTROPOLIS_NEW_PASSWORD=" + newPassword}
 	var relock func(current string) error = func(current string) error {
 		var err error
-		_, err = commandLine.runAs(callContext, current, []string{"BOTROPOLIS_NEW_PASSWORD=" + newPassword}, nil, false, "account", "password")
+		if _, err = commandLine.runAs(callContext, current, environment, nil, false, "account", "password"); err == nil {
+			return nil
+		}
+		// the keys written before it failed: they open with newPassword
+		var made error
+		if _, made = commandLine.runAs(context.WithoutCancel(callContext), newPassword, environment, nil, false, "account", "password"); made == nil {
+			return nil
+		}
 		return err
 	}
 	return commandLine.password.change(newPassword, relock)
