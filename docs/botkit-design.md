@@ -61,6 +61,9 @@ All by the requester, 2026-12-03, unless dated otherwise.
   it can setup the bot profile, start listening, add a user as a
   contact, and receive a message"*. Where the pages hand over to botkit
   is superseded by the next decision: botkit, not the pages, admits.
+  The setting naming that first page is `Config.LandingPage`: asked
+  why it was called `Pages` when it holds one address, the requester
+  picked *"LandingPage"* (2026-12-04).
 - **Gating, as the requester drew it.** The requester redrew the drawing's
   Gating frame (2026-12-03): the provider's pages gather its own
   information while the app fetches botkit's challenge; the app signs
@@ -175,7 +178,7 @@ account's own signature.
   check` (the account's signature, proof of work, App Attest, single use,
   expiry); the limits (people let in an hour, challenges a minute). A
   provider writes no code for it.
-- The provider's part, optional: its pages, at the `Pages` URL it
+- The provider's part, optional: its pages, at the `LandingPage` URL it
   configures, gather whatever it needs and hand it to the app to sign
   (freechat's page step, below); botkit never reads or shapes it. Its
   `Validate(ctx, account, gathered)` hook judges it, and returns whether
@@ -319,14 +322,14 @@ botkit. Two couplings are cut: `bot` and `harness` import
 
 ```go
 kit, err := botkit.New(botkit.Config{
-    Profile:  "my-bot",                     // the bot's Botropolis profile
-    CLI:      "/usr/local/bin/botropolis",
-    Password: password,                     // opens the profile's keys
-    Gate:     "https://example.com/gate",   // where GateHandler is served
-    SealKey:  sealKey,                      // 64 hex digits, from the environment
-    Pages:    "https://example.com/start",  // "" for no pages of its own
-    Sessions: botkit.SessionConfig{MostLoaded: 500, QuietAfter: 10 * time.Minute},
-    Limits:   botkit.LimitConfig{MessagesPerMinute: 20, AdmissionsPerHour: 200},
+    Profile:     "my-bot",                    // the bot's Botropolis profile
+    CLI:         "/usr/local/bin/botropolis",
+    Password:    password,                    // opens the profile's keys
+    Gate:        "https://example.com/gate",  // where GateHandler is served
+    SealKey:     sealKey,                     // 64 hex digits, from the environment
+    LandingPage: "https://example.com/start", // "" for no pages of its own
+    Sessions:    botkit.SessionConfig{MostLoaded: 500, QuietAfter: 10 * time.Minute},
+    Limits:      botkit.LimitConfig{MessagesPerMinute: 20, AdmissionsPerHour: 200},
 }, myHandler)
 
 // GateHandler serves /challenge and /answer relative to where it is
@@ -351,6 +354,59 @@ as when the provider's process stops, and the provider calls it again,
 as `Removed` is safe to repeat: a contact already gone counts as
 removed. The API has no other call taking an account ID.
 
+### Rotating the secrets
+
+The requester asked for *"the rotation mechanism for both secrets"*
+(2026-12-04): a provider's admin changes a secret while the bot runs,
+for example because it leaked, with no interruption for anyone. They
+rejected anything that could lock the admin out, or that asks for the
+old password: *"There is no need for them to confirm what their old
+password is. Just let them set the new password and the bot should
+immediately work with the new password."* They picked *"Approve the
+design"* for the design below (2026-12-04). botkit stores neither
+secret: the provider keeps both, and passes the new one in.
+
+**The password: `Kit.ChangePassword(ctx, newPassword)`.**
+
+1. botkit runs freechat's new `botropolis account password` command.
+   It opens the profile's keys with the password botkit is running with
+   (`BOTROPOLIS_PASSWORD`) and locks them under the new one
+   (`BOTROPOLIS_NEW_PASSWORD`) in one write. If they already open with
+   the new password, it changes nothing and succeeds. It prints no
+   password.
+2. botkit uses the new password for every later command. It restarts
+   its own `listen` and `inbox --follow` with it, since they were
+   started with the old one. The gate keeps answering throughout.
+   Messages that arrive while the inbox restarts wait and are delivered.
+3. From then on, only the new password opens the keys. The admin's next
+   start uses the new password in `Config.Password`.
+
+The write is all or nothing: a crash mid-change leaves the keys under
+the old password or the new one, and the admin has both. While the bot
+is stopped, nothing holds its keys open, so only the current password
+opens them: a stopped bot is started with its current password, then
+changed. If the profile's folder leaked together with the old password,
+the account's keys must be treated as exposed, and a new password does
+not undo that.
+
+**The seal key: `Kit.RotateSealKey(newSealKey)`.**
+
+1. From that moment, botkit seals every new challenge and cache under
+   the new key.
+2. For an hour (`providerdata.Lifetime`: a challenge lasts 2 minutes, a
+   cache at most an hour), it still accepts the old key, then drops it
+   by itself. A second `gate check --serve` runs under the old key, and
+   an answer the first check refuses as `seal` goes to it. A challenge
+   opens under one key only, so each check's record of challenges
+   already taken still lets each challenge through once. A cache that
+   does not open under the new key is opened under the old one.
+3. Optional `Config.PreviousSealKey` covers a restart within that hour:
+   botkit accepts that key for an hour after start. It must not be the
+   same as `SealKey`.
+
+Neither needs a restart. The seal key needs no freechat change, because
+the CLI already names a bad seal as `seal`.
+
 ### The gate's page step (freechat)
 
 The human gate without pages asks free-text questions in the app's own
@@ -358,7 +414,7 @@ screens, the provider's context carried sealed in the challenge. The
 page step puts the provider's pages in their place:
 
 1. The app opens the gate link and fetches the challenge from the gate
-   address. botkit's challenge carries the `Pages` URL, or none.
+   address. botkit's challenge carries the `LandingPage` URL, or none.
 2. With pages, the app opens them full screen inside the gate flow and,
    meanwhile, solves the work. The pages talk to the provider's own
    server as they like; when they are done, they hand the app what they
@@ -457,6 +513,27 @@ welcome model judge it, returning what the welcome learned as
     and `Validate` reading the verified profile there, never trusting
     the page; with what each example cannot do today. Linked from the
     README and `CLAUDE.md`; every API name in it exists in the code.
+12. Rotating the seal key while the bot runs (§Rotating the secrets),
+    approved by the requester (2026-12-04): `Kit.RotateSealKey` seals
+    every new challenge and cache under the new key, and accepts the
+    old key for an hour, then drops it. `Config.PreviousSealKey` does
+    the same for an hour after start. Tests show a challenge and a cache
+    sealed under the old key let through after a rotation, once only;
+    both refused once the hour has passed, and with no previous key;
+    and a new or previous key that is malformed, or the same as the
+    current one, refused. The guide's *Your secrets* gives the steps.
+13. Changing the password while the bot runs, without the old password
+    (§Rotating the secrets), approved by the requester (2026-12-04).
+    freechat: `botropolis account password` re-locks the profile's keys
+    from `BOTROPOLIS_PASSWORD` to `BOTROPOLIS_NEW_PASSWORD` in one
+    write. If they already open with the new password, it succeeds and
+    changes nothing. A wrong current password fails and changes
+    nothing. It prints no password. Covered by tests in core and the
+    CLI. botkit: `Kit.ChangePassword` runs it with the password botkit
+    runs with, then runs every later command, `listen` and `inbox
+    --follow` with the new password. A test shows the bot working with
+    the new password after the change, with no restart, and an empty
+    new password refused. The guide's *Your secrets* gives the steps.
 
 ## Open
 

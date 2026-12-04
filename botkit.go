@@ -44,17 +44,26 @@ type Config struct {
 	CLI string
 	// Password opens the profile's keys. It is given to the CLI in its
 	// environment, never its arguments; the process's environment should
-	// hold no other secret.
+	// hold no other secret. Kit.ChangePassword changes it while botkit
+	// runs.
 	Password string
 	// Gate is the gate's HTTPS address, as the provider's gate link names
 	// it: where GateHandler is served.
 	Gate string
-	// SealKey seals the gate's challenges: 64 hex digits, kept secret.
+	// SealKey seals the gate's challenges and each person's Data on its
+	// way through their app: 64 hex digits, kept secret. Kit.RotateSealKey
+	// changes it while botkit runs.
 	SealKey string
-	// Pages is the HTTPS address of the provider's first page, which the
-	// app opens in the gate; "" for no pages, when botkit's check alone
-	// lets a person in and Validate is never called.
-	Pages string
+	// PreviousSealKey, when not "", is a seal key being retired: what was
+	// sealed under it is still accepted for an hour after New, so a
+	// restart in the hour after a rotation fails no one. 64 hex digits,
+	// not SealKey.
+	PreviousSealKey string
+	// LandingPage is the HTTPS address of the provider's landing page,
+	// the first of its pages, which the app opens in the gate; "" for no
+	// pages, when botkit's check alone lets a person in and Validate is
+	// never called.
+	LandingPage string
 	// Sessions bounds the sessions loaded at once.
 	Sessions SessionConfig
 	// Limits are the gate's and the messages' caps.
@@ -142,6 +151,7 @@ type botAccount interface {
 	AccountIdentifier(callContext context.Context) (string, error)
 	CreateAccount(callContext context.Context) (string, error)
 	MarkBot(callContext context.Context) error
+	ChangePassword(callContext context.Context, newPassword string) error
 	KeepOnline(runningContext context.Context, report func(error))
 	FollowEvents(runningContext context.Context, handle func(botropolis.InboxEvent), report func(error))
 }
@@ -182,11 +192,10 @@ type Kit struct {
 	config   Config
 	handler  Handler
 	bot      botAccount
-	gate     gateCommands
+	keys     *sealKeys
 	limits   *limits.Limits
 	ledger   *inbox.Ledger
 	sessions *session.Sessions[event]
-	sealer   providerdata.Sealer
 	log      *slog.Logger
 	base     context.Context
 	stop     context.CancelFunc
@@ -226,21 +235,26 @@ func New(config Config, handler Handler) (*Kit, error) {
 	if !sealKeyPattern.MatchString(config.SealKey) {
 		return nil, errors.New("botkit: Config.SealKey must be 64 hex digits")
 	}
+	if config.PreviousSealKey != "" && (!sealKeyPattern.MatchString(config.PreviousSealKey) || sameKey(config.PreviousSealKey, config.SealKey)) {
+		return nil, errors.New("botkit: Config.PreviousSealKey must be 64 hex digits, not Config.SealKey")
+	}
 	var err error
 	if err = httpsAddress(config.Gate); err != nil {
 		return nil, fmt.Errorf("botkit: Config.Gate: %w", err)
 	}
-	if config.Pages != "" {
-		if err = httpsAddress(config.Pages); err != nil {
-			return nil, fmt.Errorf("botkit: Config.Pages: %w", err)
+	if config.LandingPage != "" {
+		if err = httpsAddress(config.LandingPage); err != nil {
+			return nil, fmt.Errorf("botkit: Config.LandingPage: %w", err)
 		}
 	}
 	if handler == nil {
 		return nil, errors.New("botkit: a Handler is needed")
 	}
 	var bot botropolis.BotropolisCommandLine = botropolis.NewBotropolisCommandLine(config.CLI, config.Profile, config.Password)
-	var gateCommandLine botropolis.GateCommandLine = botropolis.NewGateCommandLine(config.CLI, config.Gate, config.SealKey)
-	return newKit(config, handler, bot, gateCommandLine), nil
+	var gateFor func(key string) gateCommands = func(key string) gateCommands {
+		return botropolis.NewGateCommandLine(config.CLI, config.Gate, key)
+	}
+	return newKit(config, handler, bot, gateFor), nil
 }
 
 // httpsAddress checks address is an absolute HTTPS URL.
@@ -253,14 +267,14 @@ func httpsAddress(address string) error {
 	return nil
 }
 
-// newKit is New, with the bot's account and the gate's commands given.
-func newKit(config Config, handler Handler, bot botAccount, gateCommands gateCommands) *Kit {
+// newKit is New, with the bot's account and the gate's commands for each
+// seal key given.
+func newKit(config Config, handler Handler, bot botAccount, gateFor func(key string) gateCommands) *Kit {
 	config = withDefaults(config)
-	var kit *Kit = &Kit{config: config, handler: handler, bot: bot, gate: gateCommands, log: config.Log, retry: firstRetry, cacheWait: cacheWait, tickerFor: time.NewTicker, pending: map[string]waiting{}, arriving: map[string]chan struct{}{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
+	var kit *Kit = &Kit{config: config, handler: handler, bot: bot, keys: newSealKeys(config.SealKey, config.PreviousSealKey, gateFor), log: config.Log, retry: firstRetry, cacheWait: cacheWait, tickerFor: time.NewTicker, pending: map[string]waiting{}, arriving: map[string]chan struct{}{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
 	kit.base, kit.stop = context.WithCancel(context.Background())
 	kit.limits = limits.NewLimits(config.Limits.AdmissionsPerHour, config.Limits.ChallengesPerMinute, config.Limits.AllChallengesPerMinute, config.Limits.MessagesPerMinute)
 	kit.ledger = inbox.NewLedger(bot, config.Log)
-	kit.sealer = providerdata.NewSealer(config.SealKey)
 	kit.sessions = session.New(kit.base, kit.runBatch, config.Sessions.MostLoaded, config.Sessions.QuietAfter)
 	return kit
 }
@@ -301,13 +315,13 @@ func withDefaults(config Config) Config {
 // http.StripPrefix.
 func (kit *Kit) GateHandler() http.Handler {
 	return gate.Gate{
-		Challenger: kit.gate,
-		Checker:    kit.gate,
-		Pages:      kit.config.Pages,
-		Validate:   kit.validate,
-		Admitter:   kit.admit,
-		Limits:     kit.limits,
-		Log:        kit.log,
+		Challenger:  kit.keys,
+		Checker:     kit.keys,
+		LandingPage: kit.config.LandingPage,
+		Validate:    kit.validate,
+		Admitter:    kit.admit,
+		Limits:      kit.limits,
+		Log:         kit.log,
 	}.Handler()
 }
 
@@ -324,7 +338,7 @@ func (kit *Kit) validate(callContext context.Context, account string, gathered j
 		return false, nil, fmt.Errorf("botkit: Validate's Data is not JSON of at most %d bytes", LargestData)
 	}
 	if verdict.Pass && len(verdict.Data) > 0 {
-		if _, err = kit.sealer.Seal(account, verdict.Data); err != nil {
+		if _, err = kit.keys.Seal(account, verdict.Data); err != nil {
 			return false, nil, fmt.Errorf("botkit: Validate's Data does not fit the cache once sealed: %w", err)
 		}
 	}
@@ -346,7 +360,7 @@ func (kit *Kit) admit(callContext context.Context, account string, data json.Raw
 	var pass gate.Pass = gate.Pass{Bot: self, Contacts: []string{self}}
 	var err error
 	if len(data) > 0 {
-		if pass.ProviderData, err = kit.sealer.Seal(account, data); err != nil {
+		if pass.ProviderData, err = kit.keys.Seal(account, data); err != nil {
 			return gate.Pass{}, fmt.Errorf("sealing the person's data: %w", err)
 		}
 	}
@@ -419,7 +433,7 @@ func (kit *Kit) Run(callContext context.Context) error {
 	kit.stop()
 	kit.sessions.Wait()
 	kit.retrying.Wait()
-	kit.gate.Stop()
+	kit.keys.stop()
 	return nil
 }
 
@@ -443,6 +457,7 @@ func (kit *Kit) unloadQuiet(callContext context.Context) {
 		}
 		kit.forgetData(kit.sessions.UnloadQuiet())
 		kit.dropExpired(time.Now())
+		kit.keys.expire()
 	}
 }
 
@@ -469,6 +484,43 @@ func (kit *Kit) forgetData(accounts []string) {
 	for _, account = range accounts {
 		delete(kit.data, account)
 	}
+}
+
+// RotateSealKey makes newSealKey, 64 hex digits, the key every new
+// challenge and cache is sealed under, while botkit runs. What was sealed
+// under the key it replaces is still accepted for an hour (a challenge
+// lasts 2 minutes, a cache at most an hour), then refused, so no one fails
+// during the change; a key retired earlier and still accepted is dropped.
+// The provider keeps newSealKey as Config.SealKey for its next start, and
+// the key it replaces as Config.PreviousSealKey should that start come
+// within the hour.
+func (kit *Kit) RotateSealKey(newSealKey string) error {
+	var err error
+	if err = kit.keys.rotate(newSealKey); err != nil {
+		return err
+	}
+	kit.log.Info("the seal key rotated; the previous one is accepted for an hour")
+	return nil
+}
+
+// ChangePassword locks the bot's keys under newPassword, while botkit
+// runs, opening them with the password botkit runs with, in one write;
+// then runs every later command, and `listen` and `inbox --follow` again,
+// with newPassword. The gate keeps answering, and messages that arrive
+// meanwhile are delivered. From then on only newPassword opens the keys:
+// the provider saves it as Config.Password for its next start, before
+// calling this, so it is never lost. Keys already under newPassword are
+// left as they are, so calling it again is safe.
+func (kit *Kit) ChangePassword(callContext context.Context, newPassword string) error {
+	if newPassword == "" {
+		return errors.New("botkit: a new password is needed")
+	}
+	var err error
+	if err = kit.bot.ChangePassword(callContext, newPassword); err != nil {
+		return fmt.Errorf("botkit: changing the password: %w", err)
+	}
+	kit.log.Info("the bot's password changed")
+	return nil
 }
 
 // Remove ends the provider's service to account, as the person removing

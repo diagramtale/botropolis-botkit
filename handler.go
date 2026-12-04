@@ -14,7 +14,7 @@ type Handler interface {
 	// Validate judges what the provider's pages gathered, signed by the
 	// account: whether to let the person in, and the data to keep beside
 	// them. It is called only once botkit's own check has passed, and only
-	// when Config.Pages is set. An error answers the app "too many at
+	// when Config.LandingPage is set. An error answers the app "too many at
 	// once", letting no one in.
 	Validate(callContext context.Context, account string, gathered json.RawMessage) (Verdict, error)
 	// Admitted is called once a person let in has added the bot: greet
