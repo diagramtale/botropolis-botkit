@@ -98,36 +98,29 @@ func TestAnOversizedLineIsReadForItsOwnTopLevelIdentifierAndAuthor(test *testing
 }
 
 // TestAnOversizedLineWithNoReadableIdentifierIsRefused refuses a line
-// whose own "id" is missing, only nested, repeated, zero, negative or no
-// number, or which is no object.
+// whose own "id" is missing, only nested, or which is no object, as not
+// found; one whose own "id" or "from" is written twice, as written twice;
+// and one whose "id" is zero, negative or no whole number, as unreadable.
 func TestAnOversizedLineWithNoReadableIdentifierIsRefused(test *testing.T) {
-	var lines []string = []string{
-		`{"content":{"id":4},"text":"` + filler + `"}`,
-		`{"id":4,"text":"` + filler + `","id":5}`,
-		`{"id":4,"id":5,"from":"` + author + `","text":"` + filler + `"}`,
-		`{"id":0,"text":"` + filler + `"}`,
-		`{"id":-4,"text":"` + filler + `"}`,
-		`{"id":"4","text":"` + filler + `"}`,
-		`{"id":4.5,"text":"` + filler + `"}`,
-		`["id",4,"` + filler + `"]`,
-		`"id":4,"text":"` + filler + `"`,
+	var said map[string]string = map[string]string{
+		`{"content":{"id":4},"text":"` + filler + `"}`:                                      "its ID not found",
+		`["id",4,"` + filler + `"]`:                                                         "its ID not found",
+		`"id":4,"text":"` + filler + `"`:                                                    "its ID not found",
+		`{"id":4,"text":"` + filler + `","id":5}`:                                           "its ID or author written twice",
+		`{"id":4,"id":5,"from":"` + author + `","text":"` + filler + `"}`:                   "its ID or author written twice",
+		`{"from":"` + author + `","from":"` + planted + `","id":4,"text":"` + filler + `"}`: "its ID or author written twice",
+		`{"id":0,"text":"` + filler + `"}`:                                                  "its ID unreadable",
+		`{"id":-4,"text":"` + filler + `"}`:                                                 "its ID unreadable",
+		`{"id":"4","text":"` + filler + `"}`:                                                "its ID unreadable",
+		`{"id":4.5,"text":"` + filler + `"}`:                                                "its ID unreadable",
 	}
 	var line string
-	for _, line = range lines {
+	var why string
+	for line, why = range said {
 		var event InboxEvent
 		var err error
-		if event, err = oversizedFrom(test, line); err == nil {
-			test.Fatalf("a line beginning %.30q read as event %d", line, event.Identifier)
-		}
-	}
-	var twice []string = []string{
-		`{"id":4,"text":"` + filler + `","id":5}`,
-		`{"from":"` + author + `","from":"` + planted + `","id":4,"text":"` + filler + `"}`,
-	}
-	for _, line = range twice {
-		var err error
-		if _, err = oversizedFrom(test, line); err == nil || !strings.Contains(err.Error(), "its ID or author written twice") {
-			test.Fatalf("a line beginning %.30q refused with %v", line, err)
+		if event, err = oversizedFrom(test, line); err == nil || !strings.HasSuffix(err.Error(), why) {
+			test.Fatalf("a line beginning %.30q read as event %d, refused with %v, not %q", line, event.Identifier, err, why)
 		}
 	}
 }
