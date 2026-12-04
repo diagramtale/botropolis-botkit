@@ -14,6 +14,7 @@ package session
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 )
@@ -152,6 +153,27 @@ func (sessions *Sessions[Event]) Forget(account string) {
 	var dropped []Item[Event]
 	if session != nil {
 		dropped = session.queue
+		session.queue = nil
+		session.stop()
+		delete(sessions.sessions, account)
+	}
+	sessions.lock.Unlock()
+	handleAll(dropped)
+}
+
+// ForgetPrefix forgets, as Forget does, every session whose account
+// begins with prefix, under one hold of the lock, so none loaded again
+// meanwhile is missed.
+func (sessions *Sessions[Event]) ForgetPrefix(prefix string) {
+	sessions.lock.Lock()
+	var dropped []Item[Event]
+	var account string
+	var session *loaded[Event]
+	for account, session = range sessions.sessions {
+		if !strings.HasPrefix(account, prefix) {
+			continue
+		}
+		dropped = append(dropped, session.queue...)
 		session.queue = nil
 		session.stop()
 		delete(sessions.sessions, account)
