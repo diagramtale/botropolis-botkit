@@ -8,7 +8,8 @@
 // app sends it, has `gate check` check it (the account's signature, the
 // proof of work, App Attest, single use, expiry), and only then asks the
 // provider's Validator to judge what the pages gathered, as the check
-// gave it back, signed by the account. Both valid: the person is let in,
+// gave it back, signed by the account; an answer without it, which `gate
+// check` passes, is refused before the Validator is asked. Both valid: the person is let in,
 // answering {"passed": true, "bot", "contacts", "bundle": null}. Either
 // not: {"passed": false}, its reason never said, which sends the app back
 // to the pages with a fresh challenge. Status 429 is the limits'; 503,
@@ -154,6 +155,13 @@ func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, refused)
 		return
 	}
+	// `gate check` passes an answer to a challenge naming pages without
+	// what they gathered: never what the app sends, so refused here
+	if gate.Pages != "" && !isObject(checked.Gathered) {
+		gate.Log.Info("an answer without what the pages gathered refused", "account", checked.Account)
+		writeJSON(writer, refused)
+		return
+	}
 	var place limits.Place
 	var room bool
 	if place, room = gate.Limits.TakePass(); !room {
@@ -193,6 +201,12 @@ func (gate Gate) answer(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	writeJSON(writer, said)
+}
+
+// isObject says whether raw is a JSON object.
+func isObject(raw json.RawMessage) bool {
+	var object map[string]json.RawMessage
+	return json.Unmarshal(raw, &object) == nil && object != nil
 }
 
 // writeJSON writes body as JSON, status 200.

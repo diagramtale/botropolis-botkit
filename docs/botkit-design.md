@@ -151,8 +151,9 @@ parts are in [`architecture.md`](architecture.md).
    questions), the app quietly fetches botkit's sealed challenge.
 3. The app solves the proof of work and App Attest, and signs the
    account, the proof and the gathered information as one answer.
-4. botkit checks it; the provider's `Validate` judges the gathered
-   information. Both valid: botkit admits the person, and the app adds
+4. botkit checks it, an answer with no gathered information refused,
+   as `gate check` does not require it; the provider's `Validate`
+   judges the gathered information. Both valid: botkit admits the person, and the app adds
    the bot by itself and opens its chat, where the bot's first message is
    waiting. Either not: back to the pages.
 

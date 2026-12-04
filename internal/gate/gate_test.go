@@ -149,8 +149,8 @@ func (made fixture) post(test *testing.T, path string, body string) (int, string
 // answers with nothing, and with each refusal the check gives: a forged
 // signature, a reused or expired challenge, gathered information changed
 // after signing, App Attest refused, each naming a real account and what
-// was gathered as the check reads them; a pass naming no account ID; and
-// no JSON. Each answers {"passed": false}, sending the
+// was gathered as the check reads them; a pass naming no account ID; no
+// JSON; and a pass with nothing the pages gathered, or not an object. Each answers {"passed": false}, sending the
 // app back to the pages, and the provider is never asked.
 func TestEveryRefusedAnswerKeepsThePersonOutAndNeverReachesTheProvider(test *testing.T) {
 	var made fixture = newFixture("https://provider.test/start", 10, 10)
@@ -164,6 +164,11 @@ func TestEveryRefusedAnswerKeepsThePersonOutAndNeverReachesTheProvider(test *tes
 		`{"account":"not-an-account","gathered":{"ok":true}}`,
 		`{"account":"","gathered":{"ok":true}}`,
 		`not json`,
+		// passed by the check, but with nothing the pages gathered
+		`{}`,
+		`{"gathered":null}`,
+		`{"gathered":[1]}`,
+		`{"gathered":"ok"}`,
 	}
 	var answer string
 	for _, answer = range answers {
