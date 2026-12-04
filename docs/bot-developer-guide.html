@@ -128,6 +128,24 @@ err = kit.RotateSealKey(newSealKey)</code></pre>
 <tr><td><code>Removed</code></td><td>Once the person removed the bot, or you called <code>kit.Remove</code>. Delete your own account for them; must be safe to repeat.</td></tr>
 </table>
 
+<h3>Event handlers by type</h3>
+<p>Some events should not wait behind <code>Messages</code>: when <code>Messages</code> calls a capability of the person's app and waits for its answer, that answer, queued behind it, would never reach it. Register a handler for the event's type, and botkit gives each such event to it as it arrives, beside <code>Messages</code>:</p>
+<pre><code>kit, err := botkit.New(botkit.Config{
+    // ...
+    Events: map[string]botkit.EventHandler{
+        botkit.MessageCapabilityResult: deliver, // func(ctx, session, event) error
+    },
+}, myHandler)
+
+err = kit.Handle(botkit.MessageCapabilityProgress, progress) // at any time, before or during Run
+err = kit.Handle(botkit.MessageCapabilityProgress, nil)      // removes it: back to Messages</code></pre>
+<ul>
+<li><code>Config.Events</code> and <code>kit.Handle</code> fill one map; <code>Handle</code> replaces a type's handler, and with <code>nil</code> removes it. It is safe from any goroutine, a handler's included.</li>
+<li>A person's events of one type run one at a time, in order, in their <code>Session</code>; they are not counted among their messages a minute.</li>
+<li>Chat messages and contact events are botkit's own: a handler for <code>message</code>, <code>contact_accepted</code>, <code>contact_removed</code> or <code>oversized</code> is refused with an error.</li>
+<li>A handler's error is logged and the person told <code>Words.Failed</code>, as with <code>Messages</code>. An event in a group, or from the bot itself, is left.</li>
+</ul>
+
 <h3>A person's Session</h3>
 <table>
 <tr><th>Method</th><th>What it does</th></tr>
@@ -136,7 +154,7 @@ err = kit.RotateSealKey(newSealKey)</code></pre>
 <tr><td><code>Send(ctx, text)</code></td><td>Sends them a text.</td></tr>
 <tr><td><code>Ask(ctx, text, options)</code></td><td>Sends them a question message with buttons; their answer comes as a <code>Message</code> of type <code>MessageAnswer</code>.</td></tr>
 <tr><td><code>History(ctx, last)</code></td><td>The latest texts, questions and answers of your chat with them, oldest first, at most 500.</td></tr>
-<tr><td><code>CallCapability(ctx, capability, arguments)</code></td><td>Calls a capability of their app; its progress and result come as Messages under the request ID it returns.</td></tr>
+<tr><td><code>CallCapability(ctx, capability, arguments)</code></td><td>Calls a capability of their app; its progress and result come as Messages under the request ID it returns, or to your handler for their type (<em>Event handlers by type</em>).</td></tr>
 <tr><td><code>Note(ctx, text)</code></td><td>Keeps a note in your chat with them, hidden from them: your bot's own memory, end to end encrypted, never on a server, deleted with the chat.</td></tr>
 <tr><td><code>Notes(ctx, last)</code></td><td>Your latest notes in that chat, oldest first, at most 500, each a <code>Message</code> of type <code>MessageNote</code>.</td></tr>
 </table>

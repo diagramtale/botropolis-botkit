@@ -28,9 +28,11 @@ const dataTracePrefix string = "botkit-data "
 const noteTracePrefix string = "botkit-note "
 
 // handle acts on one event, in the order the inbox gives them; one begun
-// already, or behind the done position, is passed over. A message, a
+// already, or behind the done position, is passed over. An event of a
+// type with a registered handler goes to it (toHandler), beside the
+// person's Messages and not counted among their messages a minute. A message, a
 // cache or a capability's answer in a group is not one person's, and is
-// left (docs/botkit-design.md §3); a capability's answers count among the
+// left (docs/botkit-design.md §3); a capability's answers with no handler count among the
 // person's few messages a minute, those past it left unsaid. One too
 // large to read is logged at Error and passed over, the requester's
 // "Skip the unreadable line" (docs/botkit-design.md §3).
@@ -45,10 +47,16 @@ func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) 
 	kit.lock.Lock()
 	var self string = kit.self
 	kit.lock.Unlock()
+	var handler EventHandler
+	if !ownedTypes[each.Type] {
+		handler = kit.registered(each.Type)
+	}
 	switch {
 	case each.Type == botropolis.EventOversized:
 		kit.log.Error("an event too large to read passed over", "account", each.From, "event", each.Identifier)
 		handled()
+	case handler != nil && each.From != "" && each.From != self && (each.Conversation == each.From || each.Conversation == ""):
+		kit.toHandler(handler, each, handled)
 	case each.Type == botropolis.EventMessage && each.From != "" && each.From != self && each.Conversation == each.From && each.MessageType == botropolis.MessageTrace && strings.HasPrefix(each.Text, providerdata.TracePrefix):
 		kit.receiveCache(each.From, each.Text)
 		handled()
@@ -362,6 +370,7 @@ func (kit *Kit) untilDone(callContext context.Context, account string, what stri
 // removed.
 func (kit *Kit) forget(account string) {
 	kit.sessions.Forget(account)
+	kit.forgetLanes(account)
 	kit.limits.Forget(account)
 	kit.lock.Lock()
 	delete(kit.pending, account)

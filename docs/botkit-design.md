@@ -148,6 +148,24 @@ All by the requester, 2026-12-03, unless dated otherwise.
   onboarding-bot's `docs/on-botkit-design.md`; after asking what it is
   beside the data cache and where a note is stored, the requester
   answered (2026-12-04) *"Approve it now"*.
+- **Event handlers by type: `Config.Events` and `Kit.Handle`.** A
+  capability's answers queued behind the `Messages` call that waits for
+  them never reach it (the onboarding bot's tour). Asked how the tour
+  should wait, the requester answered (2026-12-04) *"Why do those
+  communication messages have to go through the message channel? They
+  should be a different event handler. For different message types a
+  bot provider can register different event handlers"*, then, shown the
+  API, *"Build this event system unless you see any problems or
+  concerns"*. As `Handler` is an interface, asked where handlers are
+  registered, they answered *"Config for the constructor at
+  bootstrapping with `new` method to register at runtime dynamically
+  both are saved into the same event handling map"*, and picked *"Build
+  it"* for the API below (2026-12-04). An event of a registered type goes
+  to its handler as it arrives, never behind `Messages`, one at a time
+  per person and type, not counted among the person's messages a
+  minute; a type with no handler goes to `Messages` as before. botkit
+  keeps chat messages and contact events its own: a handler for one is
+  refused.
 
 ## Approved design
 
@@ -374,6 +392,33 @@ as when the provider's process stops, and the provider calls it again,
 as `Removed` is safe to repeat: a contact already gone counts as
 removed. The API has no other call taking an account ID.
 
+### Event handlers by type
+
+```go
+type EventHandler func(ctx context.Context, session *botkit.Session, event botkit.Event) error
+
+kit, err := botkit.New(botkit.Config{
+    // ...
+    Events: map[string]botkit.EventHandler{
+        botkit.MessageCapabilityResult: tour.Deliver,
+    },
+}, myHandler)
+
+// at any time, before or during Run, from any goroutine:
+err = kit.Handle(botkit.MessageCapabilityProgress, tour.Progress) // registers or replaces
+err = kit.Handle(botkit.MessageCapabilityProgress, nil)           // removes: back to Messages
+```
+
+`Config.Events` and `Kit.Handle` fill one map. The types botkit owns,
+`message`, `contact_accepted`, `contact_removed` and `oversized`, and
+`""`, are refused: `New` and `Handle` return an error. An event goes to
+the handler the map holds as it arrives; one already queued for a
+handler stays with it. Events of one type for one person run one at a
+time, in order, beside that person's `Messages` and their other types;
+the `Session` given is theirs, with their `Data`. A handler's error is
+logged and the person told, as `Messages`'s is. An event in a group, or
+from the bot itself, is left, as a message is.
+
 ### Rotating the secrets
 
 The requester asked for *"the rotation mechanism for both secrets"*
@@ -593,6 +638,17 @@ welcome model judge it, returning what the welcome learned as
     refusal returned; a wrong current password and a failed change each
     keeping the old password; and an empty new password refused. The
     guide's *Your secrets* gives the steps.
+14. Event handlers by type (§Event handlers by type), approved by the
+    requester (2026-12-04, *"Build it"*). `Config.Events` and
+    `Kit.Handle` register into one map; a type botkit owns refused by
+    both; `Handle` replaces a handler and with nil removes it, its events
+    then going to `Messages`. Tests show a registered capability's answer
+    reaching its handler while that person's `Messages` call is still
+    running and waiting for it; not counted among the person's messages a
+    minute; one type's events for one person run in order, one at a time;
+    a handler registered during `Run` taking the next event; a handler's
+    error logged and told; an event in a group left; and the person's
+    removal dropping their queued events.
 
 ## Open
 
