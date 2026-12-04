@@ -187,10 +187,14 @@ All by the requester, 2026-12-03, unless dated otherwise.
   onboarding bot kept its welcome and compaction records as hidden
   traces before it moved onto botkit, which `Notes` does not read. Told
   that the requester's *"read the old records too"* needs botkit to read
-  them, the requester picked *"New botkit call"* (2026-12-04):
-  `Traces` gives the bot's own hidden traces in its chat with the
-  person, never a note, botkit's record of `Data()` or a deleted one, at
-  most 1000, as `Notes` does.
+  them, the requester picked *"New botkit call"* (2026-12-04) for the
+  call the question put to them: one giving *"the bot's own hidden
+  records in its chat with that person, other than botkit's notes and
+  its own data record, at most 1000"*. Proposed by onboarding-bot-100,
+  beyond what the requester chose: its name, `Session.Traces`, and its
+  type `MessageTrace`; that it leaves out a deleted trace, and one with
+  no text, as freechat gives a trace before its text has arrived; and
+  that `Notes` leaves out a deleted note too.
 
 ## Approved design
 
@@ -725,14 +729,20 @@ welcome model judge it, returning what the welcome learned as
     given the request, and its failure told; an answer that skipped its
     question read as `Skipped`, one that picked not; and `History` and
     `Notes` asking for at most 1000.
-16. `Session.Traces`, picked by the requester (2026-12-04, *"New botkit
-    call"*). Tests show `Traces` giving the latest of the bot's own
-    hidden traces in the person's chat, oldest first, their text whole,
-    each of type `MessageTrace`; never a note, botkit's record of the
-    person's data, nor a deleted trace, reading on past them until it
-    has as many as asked or the chat holds no more; `Notes` unchanged
-    beside them; a count of none refused; at most 1000 asked for and
-    given; and a failed read told.
+16. `Session.Traces`: the call picked by the requester (2026-12-04,
+    *"New botkit call"*), giving the bot's own hidden records other than
+    botkit's notes and data record, at most 1000, as the question put
+    it; its name, its type, and leaving out deleted traces and those
+    with no text, proposed by onboarding-bot-100. Tests show `Traces`
+    giving the latest of the bot's own hidden traces in the person's
+    chat, oldest first, their text whole, each of type `MessageTrace`;
+    never a note, botkit's record of the person's data, a deleted trace
+    whose text freechat still gives, nor one whose text has not
+    arrived, reading on past them until it has as many as asked or the
+    chat holds no more, and keeping the newest of more than it was
+    asked for; `Notes` beside them, leaving out a deleted note; a count
+    of none refused; at most 1000 asked for and given; and a failed
+    read told.
 
 ## Open
 

@@ -43,6 +43,9 @@ type account struct {
 	allowlist map[string]bool
 	contacts  map[string]bool
 	traces    map[string][]string
+	// deletedTraces are the indexes in traces of each person's traces
+	// read as deleted, their text kept, as a test sets them.
+	deletedTraces map[string]map[int]bool
 	// tracesRead are the counts TracesFrom was asked for.
 	tracesRead []int
 	sends      []sent
@@ -193,8 +196,7 @@ func (bot *account) TracesFrom(_ context.Context, person string, author string, 
 	var traces []botropolis.HistoryMessage
 	var index int
 	for index = from; index < len(kept); index++ {
-		// an empty trace stands for a deleted one, whose text freechat clears
-		traces = append(traces, botropolis.HistoryMessage{Hash: fmt.Sprintf("t%d", index), From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[index], Deleted: kept[index] == ""})
+		traces = append(traces, botropolis.HistoryMessage{Hash: fmt.Sprintf("t%d", index), From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[index], Deleted: bot.deletedTraces[person][index]})
 	}
 	return traces, nil
 }

@@ -61,8 +61,9 @@ const (
 	// MessageNote is a note the bot kept with Session.Note, read by
 	// Session.Notes.
 	MessageNote string = "note"
-	// MessageTrace is a hidden trace the bot sent without botkit, read by
-	// Session.Traces.
+	// MessageTrace is a hidden trace: one the bot sent without botkit,
+	// as Session.Traces reads it, or one the person sent, as Messages
+	// gets it, but for the app's provider data, which botkit keeps.
 	MessageTrace string = "trace"
 )
 

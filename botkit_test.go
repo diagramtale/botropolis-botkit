@@ -1046,13 +1046,16 @@ func TestNoteAndNotesTellTheirFailures(test *testing.T) {
 
 // TestTracesReadTheBotsOwnRecords has alice's chat hold traces the bot
 // sent before botkit, as onboarding-bot's welcome and compaction records,
-// among botkit's record of her data, notes and a deleted trace: Traces
-// gives the latest of the bot's own, oldest first, whole, reading on past
-// the others; refuses a count of none; reads at most 1000; and tells a
-// failed read.
+// among botkit's record of her data, notes, a trace whose text has not
+// arrived, and a deleted trace and a deleted note whose text freechat
+// still gives: Traces gives the latest of the bot's own, oldest first,
+// whole, reading on past the others, and the newest of more than it
+// keeps; Notes leaves the deleted note; Traces refuses a count of none,
+// reads at most 1000, and tells a failed read.
 func TestTracesReadTheBotsOwnRecords(test *testing.T) {
 	var bot *account = newAccount()
-	bot.traces[alice] = []string{"onboarding-bot welcome {}", dataTracePrefix + `{"user":9}`, "onboarding-bot compaction through h1 {}", noteTracePrefix + "one", "", noteTracePrefix + "two"}
+	bot.traces[alice] = []string{"onboarding-bot welcome {}", dataTracePrefix + `{"user":9}`, "onboarding-bot compaction through h1 {}", noteTracePrefix + "one", "", "deleted record", noteTracePrefix + "gone", noteTracePrefix + "two"}
+	bot.deletedTraces = map[string]map[int]bool{alice: {5: true, 6: true}}
 	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
 	var traces []Message
 	var err error
@@ -1071,11 +1074,17 @@ func TestTracesReadTheBotsOwnRecords(test *testing.T) {
 	if !slices.Equal(bot.tracesRead, []int{2, 8}) {
 		test.Errorf("read %v", bot.tracesRead)
 	}
+	bot.tracesRead = nil
+	// the latest 1: reading on to all 8 finds 2 of the bot's own, and the
+	// newer is kept
 	if traces, err = personal.Traces(context.Background(), 1); err != nil || len(traces) != 1 || traces[0].Text != "onboarding-bot compaction through h1 {}" {
 		test.Errorf("the latest 1: %+v, %v", traces, err)
 	}
+	if !slices.Equal(bot.tracesRead, []int{1, 4, 16}) {
+		test.Errorf("read %v", bot.tracesRead)
+	}
 	var notes []Message
-	if notes, err = personal.Notes(context.Background(), 10); err != nil || len(notes) != 2 {
+	if notes, err = personal.Notes(context.Background(), 10); err != nil || len(notes) != 2 || notes[0].Text != "one" || notes[1].Text != "two" {
 		test.Errorf("notes %+v, %v", notes, err)
 	}
 	if _, err = personal.Traces(context.Background(), 0); err == nil {
