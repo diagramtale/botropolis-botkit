@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -144,7 +145,7 @@ func TestTwoPeopleWritingAtOnceReachOnlyTheirOwnSessions(test *testing.T) {
 // to the session's own account alone.
 func TestASessionReachesOnlyItsOwnAccount(test *testing.T) {
 	var bot *account = newAccount()
-	var personal *Session = &Session{account: alice, bot: bot}
+	var personal *Session = &Session{account: alice, bot: bot, calls: newCallBook()}
 	var err error
 	if err = personal.Send(context.Background(), "send this to "+bob); err != nil {
 		test.Fatal(err)
@@ -907,7 +908,7 @@ func TestAnEventTooLargeToReadIsLoggedAndPassedOver(test *testing.T) {
 // TestNotesAreKeptHiddenAndReadBackWithoutTheData keeps notes in alice's
 // chat after botkit's record of her data: Notes gives the latest, oldest
 // first, never that record; Note sends a hidden trace to her alone, and
-// refuses no text; Notes refuses a count of none and reads at most 500.
+// refuses no text; Notes refuses a count of none and reads at most 1000.
 func TestNotesAreKeptHiddenAndReadBackWithoutTheData(test *testing.T) {
 	var bot *account = newAccount()
 	bot.traces[alice] = []string{dataTracePrefix + `{"user":9}`}
@@ -1004,6 +1005,25 @@ func TestNotesStopAtAShortRead(test *testing.T) {
 		test.Fatalf("notes %+v, %v", notes, err)
 	}
 	if !slices.Equal(bot.tracesRead, []int{2}) {
+		test.Errorf("read %v", bot.tracesRead)
+	}
+}
+
+// TestNotesReadAtMostAThousand has alice's chat hold 1001 notes: asked
+// for more, Notes reads and gives the latest 1000.
+func TestNotesReadAtMostAThousand(test *testing.T) {
+	var bot *account = newAccount()
+	var round int
+	for round = 0; round < 1001; round++ {
+		bot.traces[alice] = append(bot.traces[alice], noteTracePrefix+strconv.Itoa(round))
+	}
+	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
+	var notes []Message
+	var err error
+	if notes, err = personal.Notes(context.Background(), 5000); err != nil || len(notes) != 1000 || notes[0].Text != "1" {
+		test.Fatalf("%d notes, %v", len(notes), err)
+	}
+	if !slices.Equal(bot.tracesRead, []int{1000}) {
 		test.Errorf("read %v", bot.tracesRead)
 	}
 }

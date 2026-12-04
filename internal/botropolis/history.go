@@ -44,6 +44,8 @@ type HistoryMessage struct {
 	// Picked are the labels of the options an answer picked, read from the
 	// question.
 	Picked []string `json:"picked"`
+	// Skipped is an answer that skipped its question.
+	Skipped bool `json:"skipped"`
 }
 
 // OptionLabels are a question's options' labels, in order.

@@ -48,6 +48,10 @@ func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) 
 	kit.lock.Lock()
 	var self string = kit.self
 	kit.lock.Unlock()
+	if each.Type == botropolis.EventCapabilityResult && each.From != "" && each.Conversation == each.From {
+		// answered: no longer to be cancelled
+		kit.calls.ended(each.From, each.Request)
+	}
 	var handler EventHandler
 	if !ownedTypes[each.Type] {
 		handler = kit.registered(each.Type)
@@ -162,7 +166,7 @@ func (kit *Kit) runBatch(callContext context.Context, account string, events []e
 	kit.lock.Lock()
 	var self string = kit.self
 	kit.lock.Unlock()
-	var personal *Session = &Session{account: account, data: data, bot: kit.bot, self: self}
+	var personal *Session = &Session{account: account, data: data, bot: kit.bot, self: self, calls: kit.calls}
 	if admitted {
 		kit.log.Info("a person added the bot", "account", account)
 		if err = kit.handler.Admitted(callContext, personal); err != nil {
@@ -373,6 +377,7 @@ func (kit *Kit) forget(account string) {
 	kit.sessions.Forget(account)
 	kit.forgetLanes(account)
 	kit.limits.Forget(account)
+	kit.calls.forget(account)
 	kit.lock.Lock()
 	delete(kit.pending, account)
 	delete(kit.data, account)
