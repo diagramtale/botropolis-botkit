@@ -328,9 +328,10 @@ go kit.Run(ctx)
 err = kit.Remove(ctx, account)
 ```
 
-**Proposed** by onboarding-bot-100 (2026-12-04), not yet answered by
-the requester: the `Password` and `Gate` fields, mounting `GateHandler`
-with `http.StripPrefix`, and `Remove`'s contract below.
+The `Password` and `Gate` fields, mounting `GateHandler` with
+`http.StripPrefix`, and `Remove`'s contract below were added as botkit
+was built, and approved by the requester (2026-12-04, *"Approve these
+API changes"*).
 
 `Profile`, `CLI`, `Password`, `Gate` and `SealKey` are required; the
 rest take their defaults when left out. `Remove` returns nil once the
