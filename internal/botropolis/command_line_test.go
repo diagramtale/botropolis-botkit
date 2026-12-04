@@ -255,41 +255,16 @@ func TestAPersonIsTakenOffTheAllowlist(test *testing.T) {
 	}
 }
 
-// TestTheLatestRecordIsReadAndANewOneSentHidden reads the Guide's newest
-// trace in a chat, none, then one, and sends a hidden trace, its words on
-// standard input.
-func TestTheLatestRecordIsReadAndANewOneSentHidden(test *testing.T) {
+// TestAHiddenTraceIsSent sends a hidden trace, its words on standard
+// input.
+func TestAHiddenTraceIsSent(test *testing.T) {
 	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
-	var folder string = test.TempDir()
-	test.Setenv("STAND_IN_HISTORY", folder)
-	var record HistoryMessage
-	var found bool
 	var err error
-	if _, found, err = commandLine.LatestTraceFrom(context.Background(), "person-1", "guide-account"); err != nil || found {
-		test.Fatalf("found %v, %v", found, err)
-	}
-	if err = os.WriteFile(filepath.Join(folder, "person-1.trace"), []byte(`{"hash":"r1","from":"guide-account","type":"trace","text":"the notes"}`+"\n"), 0o600); err != nil {
-		test.Fatal(err)
-	}
-	if record, found, err = commandLine.LatestTraceFrom(context.Background(), "person-1", "guide-account"); err != nil || !found || record.Hash != "r1" || record.Text != "the notes" {
-		test.Fatalf("record %+v, %v, %v", record, found, err)
-	}
-	var others []string = []string{`{"hash":"r2","from":"person-1","type":"trace","text":"planted"}`, `{"hash":"r3","from":"guide-account","type":"text","text":"not a trace"}`, `{"hash":"r4","from":"guide-account","type":"trace","text":"","deleted":true}`}
-	var other string
-	for _, other = range others {
-		if err = os.WriteFile(filepath.Join(folder, "person-1.trace"), []byte(other+"\n"), 0o600); err != nil {
-			test.Fatal(err)
-		}
-		if _, found, err = commandLine.LatestTraceFrom(context.Background(), "person-1", "guide-account"); err != nil || found {
-			test.Errorf("%s read as the record: %v", other, err)
-		}
-	}
 	if err = commandLine.SendHiddenTrace(context.Background(), "person-1", "private notes"); err != nil {
 		test.Fatal(err)
 	}
 	var arguments string = recorded(test, "arguments")
-	var wanted string = strings.Repeat("history person-1 --type trace --from guide-account --last 1 --max-tokens 1099511627776 --profile guide\n", 2+len(others)) +
-		"send person-1 --trace - --hidden --profile guide\n"
+	var wanted string = "send person-1 --trace - --hidden --profile guide\n"
 	if arguments != wanted {
 		test.Errorf("arguments:\n%s\nwanted:\n%s", arguments, wanted)
 	}
@@ -412,4 +387,32 @@ func TestALineTooLongNamingNoNumberStopsTheInbox(test *testing.T) {
 		}
 	}
 	everyInboxEnded(test, 2)
+}
+
+// TestTracesAreReadFromTheEnd reads the bot's latest traces in a chat,
+// with `--last`, leaving out what is not its own trace, a deleted one kept
+// and marked.
+func TestTracesAreReadFromTheEnd(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "guide", "p")
+	var folder string = test.TempDir()
+	test.Setenv("STAND_IN_HISTORY", folder)
+	var lines string = `{"hash":"r1","from":"guide-account","type":"trace","text":"one"}` + "\n" +
+		`{"hash":"r2","from":"person-1","type":"trace","text":"planted"}` + "\n" +
+		`{"hash":"r3","from":"guide-account","type":"text","text":"not a trace"}` + "\n" +
+		`{"hash":"r4","from":"guide-account","type":"trace","text":"","deleted":true}` + "\n" +
+		`{"hash":"r5","from":"guide-account","type":"trace","text":"two"}` + "\n"
+	var err error
+	if err = os.WriteFile(filepath.Join(folder, "person-1.trace"), []byte(lines), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	var traces []HistoryMessage
+	if traces, err = commandLine.TracesFrom(context.Background(), "person-1", "guide-account", 7); err != nil {
+		test.Fatal(err)
+	}
+	if len(traces) != 3 || traces[0].Hash != "r1" || !traces[1].Deleted || traces[2].Text != "two" {
+		test.Errorf("traces %+v", traces)
+	}
+	if recorded(test, "arguments") != "history person-1 --type trace --from guide-account --last 7 --max-tokens 1099511627776 --profile guide\n" {
+		test.Errorf("arguments %q", recorded(test, "arguments"))
+	}
 }

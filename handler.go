@@ -58,10 +58,14 @@ const (
 	MessageCapabilityResult string = "capability_result"
 	// MessageCapabilityProgress is a progress update of such a call.
 	MessageCapabilityProgress string = "capability_progress"
+	// MessageNote is a note the bot kept with Session.Note, read by
+	// Session.Notes.
+	MessageNote string = "note"
 )
 
-// Message is one thing the person wrote, or a result of a call made on
-// their app, in their direct chat with the bot.
+// Message is one thing in the person's direct chat with the bot: what
+// they wrote, a result of a call made on their app, what History reads,
+// or a note the bot kept, as Notes reads it.
 type Message struct {
 	// Hash names the message; empty for a capability's result.
 	Hash string
