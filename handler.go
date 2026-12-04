@@ -14,8 +14,8 @@ type Handler interface {
 	// Validate judges what the provider's pages gathered, signed by the
 	// account: whether to let the person in, and the data to keep beside
 	// them. It is called only once botkit's own check has passed, and only
-	// when Config.LandingPage is set. An error lets no one in: the app is
-	// answered that the provider could not judge the answer (503).
+	// when Config.LandingPage is set. An error lets no one in: the gate
+	// answers 503, which the app shows as an error.
 	Validate(callContext context.Context, account string, gathered json.RawMessage) (Verdict, error)
 	// Admitted is called once a person let in has added the bot: greet
 	// them.
