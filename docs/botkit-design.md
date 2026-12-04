@@ -61,9 +61,9 @@ All by the requester, 2026-12-03, unless dated otherwise.
   it can setup the bot profile, start listening, add a user as a
   contact, and receive a message"*. Where the pages hand over to botkit
   is superseded by the next decision: botkit, not the pages, admits.
-  The setting naming that first page is `Config.LandingPage`: asked
-  why it was called `Pages` when it holds one address, the requester
-  picked *"LandingPage"* (2026-12-04).
+  The setting naming that first page is `Config.LandingPage`: asked why
+  it was called `Pages` when it holds one address, the requester picked
+  *"LandingPage"* (2026-12-04).
 - **Gating, as the requester drew it.** The requester redrew the drawing's
   Gating frame (2026-12-03): the provider's pages gather its own
   information while the app fetches botkit's challenge; the app signs
@@ -298,8 +298,8 @@ type Handler interface {
   for one account, its `History` reads only the direct chat with that
   account, its `Send`, `Ask` and `CallCapability` go only to that
   account, its `Cancel` cancels only a call made on that account's app,
-  its `Note` and `Notes` keep and read the bot's notes in that
-  chat alone, and there is no call taking another account ID. The
+  its `Note` and `Notes` keep and read the bot's notes in that chat
+  alone, and there is no call taking another account ID. The
   `botropolis` client, which could, is internal to botkit.
 - Direct chats only: botkit ignores group messages, where accounts'
   messages are mixed (groups: a later version).

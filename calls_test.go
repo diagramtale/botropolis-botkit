@@ -218,3 +218,26 @@ func TestHistoryMarksASkippedAnswerAndReadsAtMostAThousand(test *testing.T) {
 		test.Errorf("asked for %v", bot.latestRead)
 	}
 }
+
+// TestATypeHandlersSessionCallsAndCancels has a handler for alice's
+// progress events call her app and cancel that call from its own
+// Session: both work, and the cancel reaches the CLI.
+func TestATypeHandlersSessionCallsAndCancels(test *testing.T) {
+	var bot *account = newAccount()
+	var outcome chan error = make(chan error, 1)
+	var callAndCancel EventHandler = func(callContext context.Context, personal *Session, _ Event) error {
+		var request string
+		var err error
+		if request, err = personal.CallCapability(callContext, "inspect_open", nil); err == nil {
+			err = personal.Cancel(callContext, request)
+		}
+		outcome <- err
+		return nil
+	}
+	start(test, bot, newProvider(), passing(alice), Config{Events: map[string]EventHandler{MessageCapabilityProgress: callAndCancel}})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventCapabilityProgress, From: alice, Conversation: alice, Request: "earlier"})
+	var err error = <-outcome
+	if err != nil || len(bot.cancelled) != 1 {
+		test.Errorf("from a handler's session: %v, cancelled %v", err, bot.cancelled)
+	}
+}
