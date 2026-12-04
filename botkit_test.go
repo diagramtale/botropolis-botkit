@@ -849,3 +849,21 @@ func TestListenEndingIsLoggedAsAnError(test *testing.T) {
 	}
 	eventually(test, "listen's end logged as an Error", told)
 }
+
+// TestAnEventTooLargeToReadIsLoggedAndPassedOver gives an event too large
+// to read: the provider's Config.Log gets an Error naming the person, the
+// done position moves past it, and the handler never hears of it.
+func TestAnEventTooLargeToReadIsLoggedAndPassedOver(test *testing.T) {
+	var bot *account = newAccount()
+	var logged *lockedLog = &lockedLog{}
+	var handler *provider = newProvider()
+	start(test, bot, handler, passing(alice), Config{Log: slog.New(slog.NewTextHandler(logged, nil))})
+	bot.give(botropolis.InboxEvent{Type: botropolis.EventOversized, From: alice})
+	var passedOver func() bool = func() bool {
+		return bot.donePosition() == 1 && strings.Contains(logged.String(), "level=ERROR") && strings.Contains(logged.String(), "too large to read") && strings.Contains(logged.String(), alice)
+	}
+	eventually(test, "the event logged as an Error and passed over", passedOver)
+	if len(handler.callsOf("Messages")) != 0 {
+		test.Fatalf("the handler heard %v", handler.callsOf("Messages"))
+	}
+}

@@ -6,8 +6,7 @@ using it: the root [`README.md`](../README.md).
 
 Decisions below are the requester's, quoted where they were given in
 their own words. The design under **Approved design** is the
-requester's, but where it is marked **Proposed**; what is under **Open**
-is not yet settled.
+requester's; what is under **Open** is not yet settled.
 
 The requester's ask: *"analyse onboarding bot repo and refactor it. It
 needs to access freechat repo as well"*, for third-party bot providers.
@@ -197,11 +196,12 @@ What it is: everything between "both valid" and the first message.
   `Data()`. The provider keys its own records by the account ID
   `Validate` was given, the one `Removed` names.
 - `kit.Run(ctx)`: makes or finds the bot's account and profile, and keeps
-  it online (`listen`). **Proposed** by onboarding-bot-100 (2026-12-04),
-  put to the requester: a `listen` or `inbox --follow` that ends is
+  it online (`listen`). A `listen` or `inbox --follow` that ends is
   started again after 5 seconds, each end logged at Error to
   `Config.Log`, botkit's one way to tell the provider of a failure it
-  recovers from itself.
+  recovers from itself: approved by the requester (2026-12-04), in the
+  question they answered *"Skip the unreadable line"*, which said it
+  stays as built.
 - Once the person's app has added the bot, botkit makes their session and
   calls `Admitted`, where the provider greets them.
 
@@ -256,10 +256,15 @@ type Handler interface {
   called; never is the `Handler` called with the data missing.
 - No event is lost: the done position moves past an event only once it
   is handled (a failed move tried again), and an inbox line botkit
-  cannot read, or one past 16 MiB, ends `inbox --follow`, which starts
-  again after the done position, rather than being skipped. **Proposed**
-  by onboarding-bot-100 (2026-12-04), put to the requester: such a line
-  holds the inbox where it is, and botkit reports it each time it is met.
+  cannot read ends `inbox --follow`, which starts again after the done
+  position, rather than being skipped. An event past 16 MiB (a person
+  can send one, as Botropolis takes messages up to 64 MB) is the one
+  exception, so it cannot hold the inbox: botkit reads only its start,
+  for its event number and author, logs an Error naming the person's
+  account, and moves the done position past it; only that event is lost,
+  and the `Handler` never hears of it. One whose start names no event
+  number ends `inbox --follow` as an unreadable line does. Decided by the
+  requester (2026-12-04): *"Skip the unreadable line"*.
 - Tested: two people writing at once, each session sees only its own
   messages and history, and model output naming another account cannot
   send to it.

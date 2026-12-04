@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -20,6 +22,11 @@ const (
 	EventContactRemoved     string = "contact_removed"
 	EventCapabilityResult   string = "capability_result"
 	EventCapabilityProgress string = "capability_progress"
+	// EventOversized is botkit's own, never the CLI's: an event whose line
+	// is past largestLine, read only for its ID and author, so it is
+	// passed over rather than holding the inbox (the requester,
+	// 2026-12-04: "Skip the unreadable line").
+	EventOversized string = "oversized"
 )
 
 // InboxEvent is one inbox event, with the fields the bot reads.
@@ -68,8 +75,75 @@ func DecodeInboxEvent(line []byte) (InboxEvent, error) {
 // it is started again, unless RestartingAfter says otherwise.
 const RestartDelay time.Duration = 5 * time.Second
 
-// largestLine is the longest inbox line read.
+// largestLine is the longest inbox line read whole.
 const largestLine int = 16 << 20
+
+// oversizedHead is how much of a line past largestLine is kept, to find
+// its ID and author: the CLI prints an event's keys in alphabetical
+// order, so both come before its text, its JSON or its output.
+const oversizedHead int = 64 << 10
+
+// oversizedIdentifier and oversizedAuthor find an oversized line's ID
+// and author in its head.
+var (
+	oversizedIdentifier *regexp.Regexp = regexp.MustCompile(`"id":(\d+)`)
+	oversizedAuthor     *regexp.Regexp = regexp.MustCompile(`"from":"([0-9a-f]{40})"`)
+)
+
+// readLine reads one line, without its newline: whole when at most
+// largestLine, else only its head, the rest read and dropped, oversized
+// true. io.EOF once nothing is left.
+func readLine(reader *bufio.Reader) ([]byte, bool, error) {
+	var line []byte
+	var oversized bool
+	for {
+		var piece []byte
+		var err error
+		piece, err = reader.ReadSlice('\n')
+		if !oversized {
+			line = append(line, piece...)
+			var length int = len(line)
+			if length > 0 && line[length-1] == '\n' {
+				length--
+			}
+			if length > largestLine {
+				line = line[:oversizedHead]
+				oversized = true
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil && (err != io.EOF || (len(line) == 0 && !oversized)) {
+			return nil, false, err
+		}
+		if len(line) > 0 && line[len(line)-1] == '\n' {
+			line = line[:len(line)-1]
+		}
+		return line, oversized, nil
+	}
+}
+
+// oversizedEvent is the event an oversized line's head names: its ID and
+// author; an error when the head names no ID, as nothing can then mark
+// it done.
+func oversizedEvent(head []byte) (InboxEvent, error) {
+	var found [][]byte = oversizedIdentifier.FindSubmatch(head)
+	if found == nil {
+		return InboxEvent{}, fmt.Errorf("an inbox line past %d bytes, its ID not found", largestLine)
+	}
+	var identifier int64
+	var err error
+	if identifier, err = strconv.ParseInt(string(found[1]), 10, 64); err != nil || identifier <= 0 {
+		return InboxEvent{}, fmt.Errorf("an inbox line past %d bytes, its ID unreadable", largestLine)
+	}
+	var event InboxEvent = InboxEvent{Identifier: identifier, Type: EventOversized}
+	var author [][]byte = oversizedAuthor.FindSubmatch(head)
+	if author != nil {
+		event.From = string(author[1])
+	}
+	return event, nil
+}
 
 // KeepOnline runs `listen`, keeping the account online, until
 // runningContext ends, starting it again after RestartDelay whenever it
@@ -83,11 +157,12 @@ func (commandLine BotropolisCommandLine) KeepOnline(runningContext context.Conte
 
 // FollowEvents runs `inbox --follow` until runningContext ends, handing
 // each event to handle, and starting it again after RestartDelay whenever
-// it ends; report hears why. A line that is not an event, or one longer
-// than largestLine, ends it too, the command stopped and waited for,
-// never skipped: `inbox --follow` starts again after the done position,
-// which it cannot have passed, so no event is lost to a line misread; a
-// line too long is reported each time it is met.
+// it ends; report hears why. A line that is not an event ends it too,
+// the command stopped and waited for, never skipped: `inbox --follow`
+// starts again after the done position, which it cannot have passed, so
+// no event is lost to a line misread. A line longer than largestLine is
+// handed on as an EventOversized naming its ID and author, so it is
+// passed over; one whose head names no ID ends it as a misread line does.
 func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Context, handle func(InboxEvent), report func(error)) {
 	var runInbox func() error = func() error {
 		var command *exec.Cmd = commandLine.command(runningContext, "inbox", "--follow")
@@ -104,20 +179,27 @@ func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Con
 			_ = command.Wait()
 			return cause
 		}
-		var lines *bufio.Scanner = bufio.NewScanner(output)
-		lines.Buffer(make([]byte, 64<<10), largestLine)
-		for lines.Scan() {
+		var reader *bufio.Reader = bufio.NewReaderSize(output, 64<<10)
+		for {
+			var line []byte
+			var oversized bool
+			if line, oversized, err = readLine(reader); err == io.EOF {
+				return command.Wait()
+			} else if err != nil {
+				return stopFor(fmt.Errorf("reading the inbox: %w", err))
+			}
 			var event InboxEvent
 			var decodeFailure error
-			if event, decodeFailure = DecodeInboxEvent(lines.Bytes()); decodeFailure != nil {
+			if oversized {
+				event, decodeFailure = oversizedEvent(line)
+			} else {
+				event, decodeFailure = DecodeInboxEvent(line)
+			}
+			if decodeFailure != nil {
 				return stopFor(decodeFailure)
 			}
 			handle(event)
 		}
-		if err = lines.Err(); err != nil {
-			return stopFor(fmt.Errorf("reading the inbox: %w", err))
-		}
-		return command.Wait()
 	}
 	keepRunning(runningContext, "inbox --follow", runInbox, commandLine.restartDelay, report)
 }

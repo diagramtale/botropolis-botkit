@@ -24,7 +24,9 @@ const dataTracePrefix string = "botkit-data "
 // already, or behind the done position, is passed over. A message, a
 // cache or a capability's answer in a group is not one person's, and is
 // left (docs/botkit-design.md §3); a capability's answers count among the
-// person's few messages a minute, those past it left unsaid.
+// person's few messages a minute, those past it left unsaid. One too
+// large to read is logged at Error and passed over, the requester's
+// "Skip the unreadable line" (docs/botkit-design.md §3).
 func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) {
 	if !kit.ledger.Begin(each.Identifier) {
 		return
@@ -37,6 +39,9 @@ func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) 
 	var self string = kit.self
 	kit.lock.Unlock()
 	switch {
+	case each.Type == botropolis.EventOversized:
+		kit.log.Error("an event too large to read passed over", "account", each.From, "event", each.Identifier)
+		handled()
 	case each.Type == botropolis.EventMessage && each.From != "" && each.From != self && each.Conversation == each.From && each.MessageType == botropolis.MessageTrace && strings.HasPrefix(each.Text, providerdata.TracePrefix):
 		kit.receiveCache(each.From, each.Text)
 		handled()

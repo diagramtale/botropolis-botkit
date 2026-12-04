@@ -134,7 +134,7 @@ not json
 	if len(problems) == 0 || strings.Contains(problems[0].Error(), "not json") {
 		test.Fatalf("problems %v", problems)
 	}
-	everyInboxEnded(test)
+	everyInboxEnded(test, 2)
 	if err = os.WriteFile(events, []byte(`{"id":4,"type":"capability_result","request":"r-1","output":{"memory":"m"}}`+"\n"), 0o600); err != nil {
 		test.Fatal(err)
 	}
@@ -300,10 +300,10 @@ func TestTheLatestRecordIsReadAndANewOneSentHidden(test *testing.T) {
 
 // everyInboxEnded checks each `inbox --follow` the stand-in started has
 // ended and been waited for: a process still running, or ended but never
-// waited for, still answers a signal.
-func everyInboxEnded(test *testing.T) {
+// waited for, still answers a signal. least is the fewest it started.
+func everyInboxEnded(test *testing.T, least int) {
 	var started []string = strings.Fields(recorded(test, "inbox-processes"))
-	if len(started) < 2 {
+	if len(started) < least {
 		test.Fatalf("inbox --follow started %d times", len(started))
 	}
 	var each string
@@ -319,14 +319,63 @@ func everyInboxEnded(test *testing.T) {
 	}
 }
 
-// TestALineTooLongToReadStopsTheInboxAndIsNeverSkipped follows an inbox
-// whose second line is past largestLine: the command is stopped and
-// waited for, the line reported each time it is met, and the event after
-// it never given, as the done position cannot pass the line.
-func TestALineTooLongToReadStopsTheInboxAndIsNeverSkipped(test *testing.T) {
+// TestALineTooLongToReadIsPassedOverNamingItsNumberAndAuthor follows an
+// inbox whose second line is past largestLine: it is given as an
+// EventOversized naming its ID and author, nothing reported, and the
+// event after it given too.
+func TestALineTooLongToReadIsPassedOverNamingItsNumberAndAuthor(test *testing.T) {
 	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
 	var events string = filepath.Join(test.TempDir(), "events")
-	var long string = `{"id":4,"type":"message","text":"` + strings.Repeat("x", largestLine) + `"}`
+	var author string = strings.Repeat("ab", 20)
+	var long string = `{"conversation":"` + author + `","from":"` + author + `","id":4,"text":"` + strings.Repeat("x", largestLine) + `","type":"message"}`
+	var err error = os.WriteFile(events, []byte(`{"id":3,"type":"contact_removed","contact":"p"}
+`+long+`
+{"id":5,"type":"contact_removed","contact":"q"}
+`), 0o600)
+	if err != nil {
+		test.Fatal(err)
+	}
+	test.Setenv("STAND_IN_EVENTS", events)
+	var followContext context.Context
+	var cancel context.CancelFunc
+	followContext, cancel = context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var received []InboxEvent
+	var handle func(InboxEvent) = func(event InboxEvent) {
+		received = append(received, event)
+		if event.Identifier == 5 {
+			cancel()
+		}
+	}
+	var problems []error
+	var report func(error) = func(problem error) {
+		problems = append(problems, problem)
+	}
+	commandLine.restartDelay = time.Millisecond
+	commandLine.FollowEvents(followContext, handle, report)
+	if len(received) < 3 || received[0].Identifier != 3 || received[1].Identifier != 4 || received[2].Identifier != 5 {
+		test.Fatalf("received %+v", received)
+	}
+	if received[1].Type != EventOversized || received[1].From != author || received[1].Text != "" {
+		test.Fatalf("the long line was given as %+v", received[1])
+	}
+	if received[2].Type != EventContactRemoved || received[2].Contact != "q" {
+		test.Fatalf("the line after the long one was given as %+v", received[2])
+	}
+	if len(problems) != 0 {
+		test.Fatalf("problems %v", problems)
+	}
+	everyInboxEnded(test, 1)
+}
+
+// TestALineTooLongNamingNoNumberStopsTheInbox follows an inbox whose line
+// past largestLine names no ID: nothing could mark it done, so the
+// command is stopped and waited for, the line reported each time it is
+// met, and the event after it never given.
+func TestALineTooLongNamingNoNumberStopsTheInbox(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "p")
+	var events string = filepath.Join(test.TempDir(), "events")
+	var long string = `{"text":"` + strings.Repeat("x", largestLine) + `","id":4}`
 	var err error = os.WriteFile(events, []byte(`{"id":3,"type":"contact_removed","contact":"p"}
 `+long+`
 {"id":5,"type":"contact_removed","contact":"q"}
@@ -352,7 +401,7 @@ func TestALineTooLongToReadStopsTheInboxAndIsNeverSkipped(test *testing.T) {
 	}
 	commandLine.restartDelay = time.Millisecond
 	commandLine.FollowEvents(followContext, handle, report)
-	if len(problems) != 2 || !strings.Contains(problems[0].Error(), "too long") {
+	if len(problems) != 2 || !strings.Contains(problems[0].Error(), "ID not found") {
 		test.Fatalf("problems %v", problems)
 	}
 	var each int64
@@ -361,5 +410,5 @@ func TestALineTooLongToReadStopsTheInboxAndIsNeverSkipped(test *testing.T) {
 			test.Fatalf("a line past the long one was given: %v", received)
 		}
 	}
-	everyInboxEnded(test)
+	everyInboxEnded(test, 2)
 }
