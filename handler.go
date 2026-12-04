@@ -61,11 +61,16 @@ const (
 	// MessageNote is a note the bot kept with Session.Note, read by
 	// Session.Notes.
 	MessageNote string = "note"
+	// MessageTrace is a hidden trace: one the bot sent without botkit,
+	// as Session.Traces reads it, or one the person sent, as Messages
+	// gets it, but for the app's provider data, which botkit keeps.
+	MessageTrace string = "trace"
 )
 
 // Message is one thing in the person's direct chat with the bot: what
 // they wrote, a result of a call made on their app, what History reads,
-// or a note the bot kept, as Notes reads it.
+// a note the bot kept, as Notes reads it, or a trace it sent without
+// botkit, as Traces reads it.
 type Message struct {
 	// Hash names the message; empty for a capability's result.
 	Hash string
@@ -80,6 +85,9 @@ type Message struct {
 	Options []string
 	// Picked are the labels an answer picked, read from the history.
 	Picked []string
+	// Skipped is an answer that skipped its question rather than pick or
+	// say anything, read from the history.
+	Skipped bool
 	// Request is the call a capability's result or progress belongs to.
 	Request string
 	// Output is a capability's result, or its progress.

@@ -148,6 +148,59 @@ All by the requester, 2026-12-03, unless dated otherwise.
   onboarding-bot's `docs/on-botkit-design.md`; after asking what it is
   beside the data cache and where a note is stored, the requester
   answered (2026-12-04) *"Approve it now"*.
+- **Event handlers by type: `Config.Events` and `Kit.Handle`.** A
+  capability's answers queued behind the `Messages` call that waits for
+  them never reach it (the onboarding bot's tour). Asked how the tour
+  should wait, the requester answered (2026-12-04) *"Why do those
+  communication messages have to go through the message channel? They
+  should be a different event handler. For different message types a bot
+  provider can register different event handlers"*, then, shown the API,
+  *"Build this event system unless you see any problems or concerns"*.
+  As `Handler` is an interface, asked where handlers are registered,
+  they answered *"Config for the constructor at bootstrapping with `new`
+  method to register at runtime dynamically both are saved into the same
+  event handling map"*, and picked *"Build it"* for the API below
+  (2026-12-04): an event of a registered type goes to its handler as it
+  arrives, never behind `Messages`; a type with no handler goes to
+  `Messages`. Asked how to go on with four rules beyond that, the
+  requester picked *"Approve all four"* (2026-12-04): each person's
+  events of one type run one at a time, in order, on their own queue for
+  that type, apart from their other types; they are not counted among
+  the person's messages a minute; botkit keeps chat messages, contact
+  events and the empty type `""` its own, a handler for one refused;
+  and, with no room for the queue, the person is told `Words.Busy`, as
+  for a message.
+- **`Session.Cancel`, `Message.Skipped`, and `History` up to 1000.** The
+  onboarding bot cancels a tour's call the person has not allowed in
+  time, tells its model an answer skipped its question, and reads up to
+  the latest 1000 messages. Shown each, the requester picked *"Add all
+  three to botkit"* (2026-12-04). `Cancel` takes only an unanswered call
+  made on the session's own person's app, so a session reaches no other
+  person. Proposed by onboarding-bot-100, beyond what the requester
+  chose: the latest 64 unanswered calls per person are kept for
+  `Cancel`, in memory only, so a call made before a restart is refused;
+  and `Notes` reads up to 1000 too, as it shares `History`'s cap. Told
+  that a result matching no call is kept, up to 64 per person, until
+  they remove the bot, the requester picked *"Fix all of Kai's points"*
+  (2026-12-04) over dropping such results.
+- **`Session.Traces`: the bot's own records kept before botkit.** The
+  onboarding bot kept its welcome and compaction records as hidden
+  traces before it moved onto botkit, which `Notes` does not read. Told
+  that the requester's *"read the old records too"* needs botkit to read
+  them, the requester picked *"New botkit call"* (2026-12-04) for the
+  call the question put to them: one giving *"the bot's own hidden
+  records in its chat with that person, other than botkit's notes and
+  its own data record, at most 1000"*. Proposed by onboarding-bot-100,
+  beyond what the requester chose: its name, `Session.Traces`, and its
+  type `MessageTrace`; that it leaves out a deleted trace, and one with
+  no text, as freechat gives a trace before its text has arrived; and
+  that `Notes` leaves out a deleted note too. freechat clears a deleted
+  trace's text, which already leaves it out; the deleted check keeps it
+  out without relying on that. The requester picked keeping it with
+  that reason (2026-12-04, *"Fix it, keep the check"*). The question
+  quoted is the one put to the requester in their chat, message
+  `837482214ab1`; *"read the old records too"* is the requester's own
+  answer before it, message `7008eda131b5`.
 
 ## Approved design
 
@@ -246,21 +299,31 @@ type Handler interface {
 ```
 
 - A `Session` acts for one person only: `Account()`, `Data()`, `Send`,
-  `Ask` (a question message), `History` (their chat with the bot),
-  `CallCapability` (on their app), `Note` and `Notes` (the bot's hidden
-  notes in that chat).
+  `Ask` (a question message), `History` (their chat with the bot, up to
+  1000 messages, an answer that skipped its question `Skipped`),
+  `CallCapability` (on their app) and `Cancel` (an unanswered call of
+  theirs), `Note` and `Notes` (the bot's hidden notes in that chat).
+  *Later (2026-12-04, `Session.Traces`): and `Traces` (the bot's own
+  hidden traces there, sent without botkit).*
 - Bounded: at most `MostLoaded` sessions loaded at once, a quiet one
   unloaded, losing nothing; a person past the cap or writing too fast is
-  told so, in words the provider can change.
+  told so, in words the provider can change. *Later (2026-12-04, event
+  handlers by type): the queues of registered types are bounded apart,
+  at most `MostLoaded` of them loaded at once, a quiet one unloaded; for
+  an event past it, the person is told `Busy` too.*
 - Every failure told: a handler's error is logged with the account ID and
   told to the person in plain words; nothing they wrote is logged.
 - One session per account ID; its events are handled one at a time, in
-  order; different people's run side by side.
+  order; different people's run side by side. *Later (2026-12-04, event
+  handlers by type): an event of a type with a registered handler runs
+  on the person's queue for that type instead, one at a time and in
+  order within it, beside their session.*
 - The API gives the provider no way across: a `Session` is made by botkit
   for one account, its `History` reads only the direct chat with that
   account, its `Send`, `Ask` and `CallCapability` go only to that
-  account, its `Note` and `Notes` keep and read the bot's notes in that
-  chat alone, and there is no call taking another account ID. The
+  account, its `Cancel` cancels only a call made on that account's app,
+  its `Note` and `Notes` keep and read the bot's notes in that chat
+  alone, and there is no call taking another account ID. The
   `botropolis` client, which could, is internal to botkit.
 - Direct chats only: botkit ignores group messages, where accounts'
   messages are mixed (groups: a later version).
@@ -373,6 +436,42 @@ them let in again during the removal, when they are left in and
 as when the provider's process stops, and the provider calls it again,
 as `Removed` is safe to repeat: a contact already gone counts as
 removed. The API has no other call taking an account ID.
+
+### Event handlers by type
+
+```go
+type EventHandler func(ctx context.Context, session *botkit.Session, event botkit.Event) error
+
+kit, err := botkit.New(botkit.Config{
+    // ...
+    Events: map[string]botkit.EventHandler{
+        botkit.MessageCapabilityResult: tour.Deliver,
+    },
+}, myHandler)
+
+// at any time, before or during Run, from any goroutine:
+err = kit.Handle(botkit.MessageCapabilityProgress, tour.Progress) // registers or replaces
+err = kit.Handle(botkit.MessageCapabilityProgress, nil)           // removes: back to Messages
+```
+
+`Config.Events` and `Kit.Handle` fill one map. The types botkit owns,
+`message`, `contact_accepted`, `contact_removed` and `oversized`, and
+`""`, are refused: `New` and `Handle` return an error. An event goes to
+the handler the map holds as it arrives; one already queued for a
+handler stays with it. Events of one type for one person run one at a
+time, in order, on their queue for that type, beside that person's
+`Messages` and their other types, not counted among the person's
+messages a minute; the `Session` given is theirs, with their `Data`.
+These queues are bounded as sessions are, apart from them: at most
+`MostLoaded` loaded, one quiet for `QuietAfter` unloaded; an event with
+no room for its queue is passed over, the person told `Words.Busy`. The
+requester approved these four rules, the queues, not counting, the owned
+types and `Busy` (2026-12-04, *"Approve all four"*). A handler's error
+is logged and the person told, as `Messages`'s is. Only an event in the
+person's direct chat with the bot reaches a handler; one in a group,
+naming no chat, or from the bot itself, is left, as a message is. A
+removal cuts the person's running handlers short and drops their queued
+events.
 
 ### Rotating the secrets
 
@@ -504,6 +603,9 @@ welcome model judge it, returning what the welcome learned as
    other account; group messages are ignored; a restart replays only
    events past the done position; the session cap, a quiet session
    unloaded, and a person writing too fast told.
+   *Later (2026-12-04, event handlers by type): a registered type's
+   events reach their handler on the person's queue, not their session;
+   criterion 14 tests them.*
 5. Termination: a test shows the person removing the bot, and `Remove`,
    each stop the session, drop its queue and counts, remove the contact
    and the allowlist entry (retried on failure), and call `Removed` with
@@ -593,6 +695,61 @@ welcome model judge it, returning what the welcome learned as
     refusal returned; a wrong current password and a failed change each
     keeping the old password; and an empty new password refused. The
     guide's *Your secrets* gives the steps.
+14. Event handlers by type (§Event handlers by type), approved by the
+    requester (2026-12-04, *"Build it"*), its rules on queues, counting,
+    owned types and `Busy` too (2026-12-04, *"Approve all four"*).
+    `Config.Events` and `Kit.Handle` register into one map; a type
+    botkit owns refused by both; `Handle` replaces a handler and with
+    nil removes it, its events then going to `Messages`. Tests show a
+    registered capability's answer reaching its handler while that
+    person's `Messages` call is still running and waiting for it; not
+    counted among the person's messages a minute; one type's events for
+    one person run in order, one at a time; a handler registered during
+    `Run` taking the next event; a handler's error logged and told; an
+    event in a group, naming no chat, or the bot's own in its own chat
+    left; the person's removal dropping their queued events, also on a
+    queue loaded again after being unloaded, and leaving those of a
+    person whose account ID begins with theirs; `Run` waiting for a
+    running handler; a quiet queue unloaded, keeping none of the
+    person's data; the `Session` given the data botkit holds, the chat
+    not read, or else read from the chat, a failed read tried again; an
+    event queued before `Handle` replaces its handler running on the one
+    it arrived with; and an event with no room for its queue handled,
+    the person told `Busy`.
+15. `Session.Cancel`, `Message.Skipped` and `History` up to 1000, picked
+    by the requester (2026-12-04, *"Add all three to botkit"*); the 64
+    calls kept, in memory, and `Notes` up to 1000, proposed by
+    onboarding-bot-100; results before their call kept, up to 64 per
+    person, as the requester chose (2026-12-04, *"Fix all of Kai's
+    points"*). Tests show `Cancel` cancelling the person's own
+    unanswered call once, leaving it no longer kept, refusing another
+    person's, one never made, one already answered or cancelled, and
+    every call of a person who removed the bot; a failed cancel left to
+    be tried again; a second `Cancel` of a call while one is under way
+    refused at once, without reaching the CLI; a call answered or
+    forgotten during a cancel that fails not cancellable again; a result
+    that came before its call was recorded leaving it answered; only the
+    latest 64 calls, and 64 such results, per person kept, a removal
+    dropping those results; a call and its `Cancel` made from the
+    greeting's session and from a type handler's; the CLI's `cancel`
+    given the request, and its failure told; an answer that skipped its
+    question read as `Skipped`, one that picked not; and `History` and
+    `Notes` asking for at most 1000.
+16. `Session.Traces`: the call picked by the requester (2026-12-04,
+    *"New botkit call"*), giving the bot's own hidden records other than
+    botkit's notes and data record, at most 1000, as the question put
+    it; its name, its type, and leaving out deleted traces and those
+    with no text, proposed by onboarding-bot-100. Tests show `Traces`
+    giving the latest of the bot's own hidden traces in the person's
+    chat, oldest first, their text whole, each of type `MessageTrace`;
+    never a note, botkit's record of the person's data, a deleted trace,
+    nor one whose text has not arrived, reading on past them until it
+    has as many as asked or the chat holds no more, and keeping the
+    newest of more than it was asked for; `Notes` beside them, leaving
+    out a deleted note; both leaving deleted ones out even from a
+    service that, unlike freechat (which clears a deleted trace's
+    text), gives their text; a count of none refused; at most 1000
+    asked for and given; and a failed read told.
 
 ## Open
 

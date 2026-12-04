@@ -43,11 +43,30 @@ type account struct {
 	allowlist map[string]bool
 	contacts  map[string]bool
 	traces    map[string][]string
+	// deletedTraces are the indexes in traces of each person's traces
+	// read as deleted, as a test sets them: their text cleared, as
+	// freechat clears a deleted message's text.
+	deletedTraces map[string]map[int]bool
+	// keepsDeletedText has TracesFrom give a deleted trace's text, as a
+	// service that, unlike freechat, does not clear it: botkit's check
+	// that leaves deleted traces out is tested not to rely on freechat.
+	keepsDeletedText bool
 	// tracesRead are the counts TracesFrom was asked for.
 	tracesRead []int
 	sends      []sent
 	historyOf  []string
+	// latestRead are the counts Latest was asked for.
+	latestRead []int
 	calls      []string
+	// cancelled are the requests Cancel was given.
+	cancelled []string
+	// cancelHold, when set, has each Cancel wait for it once tried.
+	cancelHold chan struct{}
+	// beforeReturning, when set, is run with each call's request before
+	// CallCapability returns it, as a result coming that soon.
+	beforeReturning func(request string)
+	// history is what Latest gives beside the bot's sends, by person.
+	history map[string][]botropolis.HistoryMessage
 	// failures are how many times each named command still fails.
 	failures map[string]int
 	// tries counts each named command's calls, failed or not.
@@ -67,7 +86,7 @@ type account struct {
 
 // newAccount is an account with nothing in it.
 func newAccount() *account {
-	return &account{allowlist: map[string]bool{}, contacts: map[string]bool{}, traces: map[string][]string{}, failures: map[string]int{}, tries: map[string]int{}}
+	return &account{allowlist: map[string]bool{}, contacts: map[string]bool{}, traces: map[string][]string{}, history: map[string][]botropolis.HistoryMessage{}, failures: map[string]int{}, tries: map[string]int{}}
 }
 
 // fail has the named command fail times times more.
@@ -103,20 +122,59 @@ func (bot *account) Ask(_ context.Context, person string, text string, options [
 	return nil
 }
 
-// CallCapability records the call.
+// CallCapability records the call; its request is named by its place
+// among the calls, from request-1.
 func (bot *account) CallCapability(_ context.Context, person string, capability string, _ json.RawMessage) (string, error) {
 	bot.lock.Lock()
-	defer bot.lock.Unlock()
 	bot.calls = append(bot.calls, person+" "+capability)
-	return "request-1", nil
+	var request string = fmt.Sprintf("request-%d", len(bot.calls))
+	var hook func(request string) = bot.beforeReturning
+	bot.lock.Unlock()
+	if hook != nil {
+		hook(request)
+	}
+	return request, nil
 }
 
-// Latest records whose history was read, and answers its sends.
+// Cancel records the request, unless it fails, once cancelHold, if set,
+// lets it go on; its context ending first ends it.
+func (bot *account) Cancel(callContext context.Context, request string) error {
+	bot.lock.Lock()
+	bot.tries["cancel"]++
+	var hold chan struct{} = bot.cancelHold
+	bot.lock.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-callContext.Done():
+			return callContext.Err()
+		}
+	}
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	if bot.failures["cancel"] > 0 {
+		bot.failures["cancel"]--
+		return errors.New("cancel failed")
+	}
+	bot.cancelled = append(bot.cancelled, request)
+	return nil
+}
+
+// cancelTries is how many times Cancel was called.
+func (bot *account) cancelTries() int {
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	return bot.tries["cancel"]
+}
+
+// Latest records whose history was read, and answers what history holds
+// for the person, then its sends.
 func (bot *account) Latest(_ context.Context, person string, count int) ([]botropolis.HistoryMessage, error) {
 	bot.lock.Lock()
 	defer bot.lock.Unlock()
 	bot.historyOf = append(bot.historyOf, person)
-	var messages []botropolis.HistoryMessage
+	bot.latestRead = append(bot.latestRead, count)
+	var messages []botropolis.HistoryMessage = slices.Clone(bot.history[person])
 	var each sent
 	for _, each = range bot.sends {
 		if each.to == person {
@@ -143,7 +201,12 @@ func (bot *account) TracesFrom(_ context.Context, person string, author string, 
 	var traces []botropolis.HistoryMessage
 	var index int
 	for index = from; index < len(kept); index++ {
-		traces = append(traces, botropolis.HistoryMessage{Hash: fmt.Sprintf("t%d", index), From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[index]})
+		var deleted bool = bot.deletedTraces[person][index]
+		var text string = kept[index]
+		if deleted && !bot.keepsDeletedText {
+			text = ""
+		}
+		traces = append(traces, botropolis.HistoryMessage{Hash: fmt.Sprintf("t%d", index), From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: text, Deleted: deleted})
 	}
 	return traces, nil
 }

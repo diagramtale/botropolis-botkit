@@ -156,6 +156,13 @@ func (commandLine BotropolisCommandLine) CallCapability(callContext context.Cont
 	return printed.Request, nil
 }
 
+// Cancel cancels a call the bot made, by its request ID.
+func (commandLine BotropolisCommandLine) Cancel(callContext context.Context, request string) error {
+	var err error
+	_, err = commandLine.run(callContext, nil, false, "cancel", request)
+	return err
+}
+
 // Done moves the profile's done position forward to eventNumber: after a
 // restart, `inbox` starts after it.
 func (commandLine BotropolisCommandLine) Done(callContext context.Context, eventNumber int64) error {

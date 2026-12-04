@@ -11,18 +11,21 @@ import (
 
 // largestHistory is the most messages Session.History reads, and the
 // most notes Session.Notes reads.
-const largestHistory int = 500
+const largestHistory int = 1000
 
 // Session acts for one person only: botkit makes it for one account,
 // and no call of it takes another account. Its History reads only the
 // bot's direct chat with that account; its Send, Ask and CallCapability
-// go only to that account.
+// go only to that account, and its Cancel cancels only calls made on that
+// account's app.
 type Session struct {
 	account string
 	data    json.RawMessage
 	bot     botAccount
 	// self is the bot's own account ID, whose traces are its notes.
 	self string
+	// calls are the calls made on each person's app not yet answered.
+	calls *callBook
 }
 
 // Account is the person's account ID.
@@ -48,7 +51,8 @@ func (session *Session) Ask(callContext context.Context, text string, options []
 }
 
 // History is the latest last texts, questions and answers of the bot's
-// direct chat with the person, oldest first, at most 500.
+// direct chat with the person, oldest first, at most 1000; an answer that
+// skipped its question is Skipped.
 func (session *Session) History(callContext context.Context, last int) ([]Message, error) {
 	if last <= 0 {
 		return nil, errors.New("botkit: History needs a count above 0")
@@ -64,7 +68,7 @@ func (session *Session) History(callContext context.Context, last int) ([]Messag
 		if each.Deleted {
 			continue
 		}
-		messages = append(messages, Message{Hash: each.Hash, From: each.From, Type: each.Type, Text: each.Text, Options: each.OptionLabels(), Picked: each.Picked})
+		messages = append(messages, Message{Hash: each.Hash, From: each.From, Type: each.Type, Text: each.Text, Options: each.OptionLabels(), Picked: each.Picked, Skipped: each.Skipped})
 	}
 	return messages, nil
 }
@@ -81,51 +85,98 @@ func (session *Session) Note(callContext context.Context, text string) error {
 }
 
 // Notes are the latest last notes the bot kept with Note in its direct
-// chat with the person, oldest first, at most 500, each of type
-// MessageNote; botkit's own record of the person's Data is never one.
+// chat with the person, oldest first, at most 1000, each of type
+// MessageNote; botkit's own record of the person's Data is never one,
+// nor is a deleted trace.
 func (session *Session) Notes(callContext context.Context, last int) ([]Message, error) {
 	if last <= 0 {
 		return nil, errors.New("botkit: Notes needs a count above 0")
 	}
-	var wanted int = min(last, largestHistory)
-	var noteCount func([]historyMessage) int = func(read []historyMessage) int {
-		var count int
-		var each historyMessage
-		for _, each = range read {
-			if isNote(each) {
-				count++
-			}
-		}
-		return count
-	}
-	var enough func([]historyMessage) bool = func(read []historyMessage) bool {
-		return noteCount(read) >= wanted
-	}
 	var read []historyMessage
 	var err error
-	// botkit's own records of the person's data may be among the latest
-	// traces, so as many as are wanted may hold fewer notes: tracesBack
-	// reads on until they hold enough
-	if read, err = tracesBack(callContext, session.bot, session.account, session.self, wanted, enough); err != nil {
+	if read, err = session.latestTraces(callContext, min(last, largestHistory), isNote); err != nil {
 		return nil, err
 	}
-	var notes []Message = make([]Message, 0, wanted)
+	var notes []Message = make([]Message, 0, len(read))
 	var each historyMessage
 	for _, each = range read {
-		if isNote(each) {
-			notes = append(notes, Message{Hash: each.Hash, From: each.From, Type: MessageNote, Text: strings.TrimPrefix(each.Text, noteTracePrefix)})
-		}
-	}
-	if len(notes) > wanted {
-		notes = notes[len(notes)-wanted:]
+		notes = append(notes, Message{Hash: each.Hash, From: each.From, Type: MessageNote, Text: strings.TrimPrefix(each.Text, noteTracePrefix)})
 	}
 	return notes, nil
 }
 
-// isNote is whether trace is a note kept with Note; a deleted one is not,
-// as freechat clears a deleted message's text.
+// Traces are the latest last hidden traces the bot sent in its direct
+// chat with the person without botkit, such as those a bot kept there
+// before it moved onto botkit, oldest first, at most 1000, each of type
+// MessageTrace with its text whole; never a note kept with Note, nor
+// botkit's own record of the person's Data, nor a deleted trace, nor one
+// with no text, as freechat gives a trace before its text has arrived.
+func (session *Session) Traces(callContext context.Context, last int) ([]Message, error) {
+	if last <= 0 {
+		return nil, errors.New("botkit: Traces needs a count above 0")
+	}
+	var read []historyMessage
+	var err error
+	if read, err = session.latestTraces(callContext, min(last, largestHistory), isOwnTrace); err != nil {
+		return nil, err
+	}
+	var traces []Message = make([]Message, 0, len(read))
+	var each historyMessage
+	for _, each = range read {
+		traces = append(traces, Message{Hash: each.Hash, From: each.From, Type: MessageTrace, Text: each.Text})
+	}
+	return traces, nil
+}
+
+// latestTraces are the latest wanted of the bot's traces in its direct
+// chat with the person that kept says are wanted, oldest first. Other
+// traces may be among the latest, so as many as are wanted may hold
+// fewer kept ones: tracesBack reads on until they hold enough.
+func (session *Session) latestTraces(callContext context.Context, wanted int, kept func(historyMessage) bool) ([]historyMessage, error) {
+	var enough func([]historyMessage) bool = func(read []historyMessage) bool {
+		return len(keptOnly(read, kept)) >= wanted
+	}
+	var read []historyMessage
+	var err error
+	if read, err = tracesBack(callContext, session.bot, session.account, session.self, wanted, enough); err != nil {
+		return nil, err
+	}
+	var found []historyMessage = keptOnly(read, kept)
+	if len(found) > wanted {
+		found = found[len(found)-wanted:]
+	}
+	return found, nil
+}
+
+// keptOnly is read's traces that kept says are wanted, in their order.
+func keptOnly(read []historyMessage, kept func(historyMessage) bool) []historyMessage {
+	var found []historyMessage
+	var each historyMessage
+	for _, each = range read {
+		if kept(each) {
+			found = append(found, each)
+		}
+	}
+	return found
+}
+
+// isNote is whether trace is a note kept with Note: not deleted, and
+// starting with the notes' prefix, which a trace whose text has not
+// arrived does not. freechat clears a deleted trace's text, so its
+// prefix is gone too; !Deleted keeps a deleted note out without
+// relying on that, should the service ever give the text.
 func isNote(trace historyMessage) bool {
-	return strings.HasPrefix(trace.Text, noteTracePrefix)
+	return !trace.Deleted && strings.HasPrefix(trace.Text, noteTracePrefix)
+}
+
+// isOwnTrace is whether trace is one the bot sent without botkit: not
+// deleted; with text, as one whose text has not arrived has none to
+// read; and neither a note nor botkit's record of the person's data.
+// freechat clears a deleted trace's text, so the text check alone
+// leaves it out there; !Deleted leaves it out without relying on that,
+// should the service ever give the text. Notes is kept to the same.
+func isOwnTrace(trace historyMessage) bool {
+	return !trace.Deleted && trace.Text != "" && !isNote(trace) && !strings.HasPrefix(trace.Text, dataTracePrefix)
 }
 
 // tracesBack reads the bot's traces in its direct chat with person from
@@ -149,10 +200,44 @@ func tracesBack(callContext context.Context, bot botAccount, person string, self
 // CallCapability calls one of the person's app's capabilities, with
 // arguments, a JSON object, in the bot's direct chat with them; the
 // call's request ID, under which its progress and result come as
-// Messages.
+// Messages, or events of a handler registered for their types. Cancel
+// takes it until its result has come, among the person's latest 64
+// unanswered calls, while the bot is not restarted and the person has
+// not removed it.
 func (session *Session) CallCapability(callContext context.Context, capability string, arguments json.RawMessage) (string, error) {
 	if len(arguments) == 0 {
 		arguments = json.RawMessage(`{}`)
 	}
-	return session.bot.CallCapability(callContext, session.account, capability, arguments)
+	var request string
+	var err error
+	if request, err = session.bot.CallCapability(callContext, session.account, capability, arguments); err != nil {
+		return "", err
+	}
+	session.calls.made(session.account, request)
+	return request, nil
+}
+
+// errNotThisPersonsCall is a Cancel of a request that is not an
+// unanswered call made on the session's person's app.
+var errNotThisPersonsCall error = errors.New("botkit: no unanswered call of this person's has this request")
+
+// Cancel cancels request, a call made with CallCapability on the
+// person's app whose result has not yet come, such as one they have not
+// allowed in time: the app takes its prompt away. Refused, with nothing
+// cancelled: a request never made, or made for another person; one
+// already answered or cancelled, or being cancelled; one older than the
+// person's latest 64 unanswered calls; any of a person who removed the
+// bot; and one made before the bot was restarted, as calls are kept in
+// memory only. A cancel that fails may be tried again.
+func (session *Session) Cancel(callContext context.Context, request string) error {
+	if !session.calls.claim(session.account, request) {
+		return errNotThisPersonsCall
+	}
+	var err error
+	if err = session.bot.Cancel(callContext, request); err != nil {
+		session.calls.release(session.account, request)
+		return err
+	}
+	session.calls.cancelled(session.account, request)
+	return nil
 }

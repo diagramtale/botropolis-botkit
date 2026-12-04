@@ -70,6 +70,10 @@ type Config struct {
 	Limits LimitConfig
 	// Words are what botkit tells a person; each left empty is the default.
 	Words Words
+	// Events are the handlers by event type set at bootstrapping, filling
+	// the map Kit.Handle changes; a type botkit handles itself is refused
+	// (docs/botkit-design.md §Event handlers by type).
+	Events map[string]EventHandler
 	// Log is where botkit logs: account IDs and outcomes, never what a
 	// person wrote. slog.Default when nil.
 	Log *slog.Logger
@@ -141,6 +145,7 @@ type botAccount interface {
 	Send(callContext context.Context, person string, text string) error
 	Ask(callContext context.Context, person string, text string, options []string) error
 	CallCapability(callContext context.Context, person string, capability string, arguments json.RawMessage) (string, error)
+	Cancel(callContext context.Context, request string) error
 	Latest(callContext context.Context, person string, count int) ([]botropolis.HistoryMessage, error)
 	TracesFrom(callContext context.Context, person string, author string, count int) ([]botropolis.HistoryMessage, error)
 	SendHiddenTrace(callContext context.Context, person string, text string) error
@@ -196,10 +201,13 @@ type Kit struct {
 	limits   *limits.Limits
 	ledger   *inbox.Ledger
 	sessions *session.Sessions[event]
-	log      *slog.Logger
-	base     context.Context
-	stop     context.CancelFunc
-	retry    time.Duration
+	// lanes run each person's events of each registered type, keyed by
+	// account and type.
+	lanes *session.Sessions[queuedEvent]
+	log   *slog.Logger
+	base  context.Context
+	stop  context.CancelFunc
+	retry time.Duration
 	// cacheWait is how long Admitted waits for a person's cache.
 	cacheWait time.Duration
 	// tickerFor starts the ticker unloadQuiet looks for quiet sessions by.
@@ -222,6 +230,11 @@ type Kit struct {
 	// removing are the people being removed, until it is done or they
 	// are let in again.
 	removing map[string]bool
+	// handlers are the handlers by event type, from Config.Events and
+	// Kit.Handle.
+	handlers map[string]EventHandler
+	// calls are the calls made on each person's app not yet answered.
+	calls    *callBook
 	retrying sync.WaitGroup
 	// changes keep one person's admission and removal from interleaving.
 	changes [stripes]sync.Mutex
@@ -250,6 +263,9 @@ func New(config Config, handler Handler) (*Kit, error) {
 	if handler == nil {
 		return nil, errors.New("botkit: a Handler is needed")
 	}
+	if err = checkEvents(config.Events); err != nil {
+		return nil, err
+	}
 	var bot botropolis.BotropolisCommandLine = botropolis.NewBotropolisCommandLine(config.CLI, config.Profile, config.Password)
 	var gateFor func(key string) gateCommands = func(key string) gateCommands {
 		return botropolis.NewGateCommandLine(config.CLI, config.Gate, key)
@@ -276,6 +292,16 @@ func newKit(config Config, handler Handler, bot botAccount, gateFor func(key str
 	kit.limits = limits.NewLimits(config.Limits.AdmissionsPerHour, config.Limits.ChallengesPerMinute, config.Limits.AllChallengesPerMinute, config.Limits.MessagesPerMinute)
 	kit.ledger = inbox.NewLedger(bot, config.Log)
 	kit.sessions = session.New(kit.base, kit.runBatch, config.Sessions.MostLoaded, config.Sessions.QuietAfter)
+	kit.lanes = session.New(kit.base, kit.runLane, config.Sessions.MostLoaded, config.Sessions.QuietAfter)
+	kit.handlers = map[string]EventHandler{}
+	kit.calls = newCallBook()
+	var eventType string
+	var eventHandler EventHandler
+	for eventType, eventHandler = range config.Events {
+		if eventHandler != nil {
+			kit.handlers[eventType] = eventHandler
+		}
+	}
 	return kit
 }
 
@@ -432,6 +458,7 @@ func (kit *Kit) Run(callContext context.Context) error {
 	running.Wait()
 	kit.stop()
 	kit.sessions.Wait()
+	kit.lanes.Wait()
 	kit.retrying.Wait()
 	kit.keys.stop()
 	return nil
@@ -456,6 +483,7 @@ func (kit *Kit) unloadQuiet(callContext context.Context) {
 		case <-ticker.C:
 		}
 		kit.forgetData(kit.sessions.UnloadQuiet())
+		kit.lanes.UnloadQuiet()
 		kit.dropExpired(time.Now())
 		kit.keys.expire()
 	}
