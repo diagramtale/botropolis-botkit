@@ -89,14 +89,15 @@ in [`docs/botkit-design.md`](docs/botkit-design.md).
 > **Rule:** Each fact lives in exactly one place. Follow the links; do not infer
 > from secondary sources.
 
-| Topic                                          | Canonical Source                                                                   |
-|------------------------------------------------|------------------------------------------------------------------------------------|
-| Working rules (constitution)                   | [`AGENTS.md`](AGENTS.md)                                                           |
-| Documentation taxonomy                         | [`docs/documentation-rules.md`](docs/documentation-rules.md)                       |
-| Codebase maintenance                           | [`docs/codebase-maintenance-guide.md`](docs/codebase-maintenance-guide.md) (draft) |
-| botkit: decisions, design, acceptance criteria | [`docs/botkit-design.md`](docs/botkit-design.md)                                   |
-| Architecture: parts and how they talk          | [`docs/architecture.md`](docs/architecture.md)                                     |
-| Using botkit: a provider's quick start         | [`README.md`](README.md)                                                           |
+| Topic                                                                       | Canonical Source                                                                   |
+|-----------------------------------------------------------------------------|------------------------------------------------------------------------------------|
+| Working rules (constitution)                                                | [`AGENTS.md`](AGENTS.md)                                                           |
+| Documentation taxonomy                                                      | [`docs/documentation-rules.md`](docs/documentation-rules.md)                       |
+| Codebase maintenance                                                        | [`docs/codebase-maintenance-guide.md`](docs/codebase-maintenance-guide.md) (draft) |
+| botkit: decisions, design, acceptance criteria                              | [`docs/botkit-design.md`](docs/botkit-design.md)                                   |
+| Architecture: parts and how they talk                                       | [`docs/architecture.md`](docs/architecture.md)                                     |
+| botkit's drawing: one frame per part, kept up to date with the architecture | <https://diagramtale.com/#d=3cf53eb2-a331-493d-93d5-3681ac5d7bd8>                  |
+| Using botkit: a provider's quick start                                      | [`README.md`](README.md)                                                           |
 
 Create each further canonical doc when there is real content for it, per
 [`docs/documentation-rules.md`](docs/documentation-rules.md) — not as an empty
