@@ -44,8 +44,13 @@ type account struct {
 	contacts  map[string]bool
 	traces    map[string][]string
 	// deletedTraces are the indexes in traces of each person's traces
-	// read as deleted, their text kept, as a test sets them.
+	// read as deleted, as a test sets them: their text cleared, as
+	// freechat clears a deleted message's text.
 	deletedTraces map[string]map[int]bool
+	// keepsDeletedText has TracesFrom give a deleted trace's text, as a
+	// service that, unlike freechat, does not clear it: botkit's check
+	// that leaves deleted traces out is tested not to rely on freechat.
+	keepsDeletedText bool
 	// tracesRead are the counts TracesFrom was asked for.
 	tracesRead []int
 	sends      []sent
@@ -196,7 +201,12 @@ func (bot *account) TracesFrom(_ context.Context, person string, author string, 
 	var traces []botropolis.HistoryMessage
 	var index int
 	for index = from; index < len(kept); index++ {
-		traces = append(traces, botropolis.HistoryMessage{Hash: fmt.Sprintf("t%d", index), From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: kept[index], Deleted: bot.deletedTraces[person][index]})
+		var deleted bool = bot.deletedTraces[person][index]
+		var text string = kept[index]
+		if deleted && !bot.keepsDeletedText {
+			text = ""
+		}
+		traces = append(traces, botropolis.HistoryMessage{Hash: fmt.Sprintf("t%d", index), From: botAccountIdentifier, Type: botropolis.MessageTrace, Text: text, Deleted: deleted})
 	}
 	return traces, nil
 }

@@ -162,17 +162,19 @@ func keptOnly(read []historyMessage, kept func(historyMessage) bool) []historyMe
 
 // isNote is whether trace is a note kept with Note: not deleted, and
 // starting with the notes' prefix, which a trace whose text has not
-// arrived, or a deleted one whose text freechat cleared, does not.
+// arrived does not. freechat clears a deleted trace's text, so its
+// prefix is gone too; !Deleted keeps a deleted note out without
+// relying on that, should the service ever give the text.
 func isNote(trace historyMessage) bool {
 	return !trace.Deleted && strings.HasPrefix(trace.Text, noteTracePrefix)
 }
 
 // isOwnTrace is whether trace is one the bot sent without botkit: not
-// deleted, whatever text freechat still gives it; with text, as one
-// whose text has not arrived, or a deleted one freechat cleared, has
-// none to read; and neither a note nor botkit's record of the person's
-// data. Notes is kept to the same: a deleted trace is never read, and
-// one with no text never one (its prefix needs text).
+// deleted; with text, as one whose text has not arrived has none to
+// read; and neither a note nor botkit's record of the person's data.
+// freechat clears a deleted trace's text, so the text check alone
+// leaves it out there; !Deleted leaves it out without relying on that,
+// should the service ever give the text. Notes is kept to the same.
 func isOwnTrace(trace historyMessage) bool {
 	return !trace.Deleted && trace.Text != "" && !isNote(trace) && !strings.HasPrefix(trace.Text, dataTracePrefix)
 }

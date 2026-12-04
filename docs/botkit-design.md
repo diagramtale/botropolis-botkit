@@ -194,7 +194,13 @@ All by the requester, 2026-12-03, unless dated otherwise.
   beyond what the requester chose: its name, `Session.Traces`, and its
   type `MessageTrace`; that it leaves out a deleted trace, and one with
   no text, as freechat gives a trace before its text has arrived; and
-  that `Notes` leaves out a deleted note too.
+  that `Notes` leaves out a deleted note too. freechat clears a deleted
+  trace's text, which already leaves it out; the deleted check keeps it
+  out without relying on that. The requester picked keeping it with
+  that reason (2026-12-04, *"Fix it, keep the check"*). The question
+  quoted is the one put to the requester in their chat, message
+  `837482214ab1`; *"read the old records too"* is the requester's own
+  answer before it, message `7008eda131b5`.
 
 ## Approved design
 
@@ -736,11 +742,12 @@ welcome model judge it, returning what the welcome learned as
     with no text, proposed by onboarding-bot-100. Tests show `Traces`
     giving the latest of the bot's own hidden traces in the person's
     chat, oldest first, their text whole, each of type `MessageTrace`;
-    never a note, botkit's record of the person's data, a deleted trace
-    whose text freechat still gives, nor one whose text has not
-    arrived, reading on past them until it has as many as asked or the
+    never a note, botkit's record of the person's data, a deleted trace,
+    nor one whose text has not arrived, reading on past them until it has as many as asked or the
     chat holds no more, and keeping the newest of more than it was
-    asked for; `Notes` beside them, leaving out a deleted note; a count
+    asked for; `Notes` beside them, leaving out a deleted note; both
+    leaving deleted ones out even from a service that, unlike freechat
+    (which clears a deleted trace's text), gives their text; a count
     of none refused; at most 1000 asked for and given; and a failed
     read told.
 

@@ -1047,11 +1047,12 @@ func TestNoteAndNotesTellTheirFailures(test *testing.T) {
 // TestTracesReadTheBotsOwnRecords has alice's chat hold traces the bot
 // sent before botkit, as onboarding-bot's welcome and compaction records,
 // among botkit's record of her data, notes, a trace whose text has not
-// arrived, and a deleted trace and a deleted note whose text freechat
-// still gives: Traces gives the latest of the bot's own, oldest first,
-// whole, reading on past the others, and the newest of more than it
-// keeps; Notes leaves the deleted note; Traces refuses a count of none,
-// reads at most 1000, and tells a failed read.
+// arrived, and a deleted trace and a deleted note, their text cleared
+// as freechat clears it: Traces gives the latest of the bot's own,
+// oldest first, whole, reading on past the others, and the newest of
+// more than it keeps; Notes leaves the deleted note; both still leave
+// the deleted ones out from a service that gives their text; Traces
+// refuses a count of none, reads at most 1000, and tells a failed read.
 func TestTracesReadTheBotsOwnRecords(test *testing.T) {
 	var bot *account = newAccount()
 	bot.traces[alice] = []string{"onboarding-bot welcome {}", dataTracePrefix + `{"user":9}`, "onboarding-bot compaction through h1 {}", noteTracePrefix + "one", "", "deleted record", noteTracePrefix + "gone", noteTracePrefix + "two"}
@@ -1087,6 +1088,16 @@ func TestTracesReadTheBotsOwnRecords(test *testing.T) {
 	if notes, err = personal.Notes(context.Background(), 10); err != nil || len(notes) != 2 || notes[0].Text != "one" || notes[1].Text != "two" {
 		test.Errorf("notes %+v, %v", notes, err)
 	}
+	// a service that, unlike freechat, gives a deleted trace's text: the
+	// deleted record and note are still left out
+	bot.keepsDeletedText = true
+	if traces, err = personal.Traces(context.Background(), 2); err != nil || len(traces) != 2 || traces[1].Text != "onboarding-bot compaction through h1 {}" {
+		test.Errorf("with deleted text given: %+v, %v", traces, err)
+	}
+	if notes, err = personal.Notes(context.Background(), 10); err != nil || len(notes) != 2 || notes[0].Text != "one" || notes[1].Text != "two" {
+		test.Errorf("notes with deleted text given: %+v, %v", notes, err)
+	}
+	bot.keepsDeletedText = false
 	if _, err = personal.Traces(context.Background(), 0); err == nil {
 		test.Error("a count of none read")
 	}
