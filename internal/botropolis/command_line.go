@@ -164,16 +164,19 @@ func (commandLine BotropolisCommandLine) Done(callContext context.Context, event
 	return err
 }
 
-// ChangePassword locks the profile's keys under newPassword with `account
-// password`, the new password in BOTROPOLIS_NEW_PASSWORD, opened with the
-// current one; then runs every later command with newPassword. `listen`
-// and `inbox --follow` are stopped first, as a running `listen` would
-// lock the keys under the old password again when it next saves them,
-// and started again at once; no other command runs meanwhile. Keys
-// already under newPassword are left as they are. A change that fails
-// after the keys were written, its Keychain update failing or its time
-// running out, is found by asking again with newPassword as the current
-// one, and taken as made.
+// ChangePassword locks the profile's keys under newPassword with
+// `account password`, the new password in BOTROPOLIS_NEW_PASSWORD,
+// opened with the current one; then runs every later command with
+// newPassword. `listen` and `inbox --follow` are stopped first, as a
+// running `listen` would lock the keys under the old password again
+// when it next saves them, and started again at once; no other command
+// runs meanwhile. It waits for them to end, an event's handler
+// included, while callContext lasts, so a handler never calls it. Keys
+// already under newPassword are left as they are. A change whose time
+// ran out after the keys were written is found by asking again with
+// newPassword as the current one, and taken as made. One whose Keychain
+// update fails fails on every run, so its error is returned, the keys
+// under newPassword.
 func (commandLine BotropolisCommandLine) ChangePassword(callContext context.Context, newPassword string) error {
 	var environment []string = []string{"BOTROPOLIS_NEW_PASSWORD=" + newPassword}
 	var relock func(current string) error = func(current string) error {
@@ -188,5 +191,5 @@ func (commandLine BotropolisCommandLine) ChangePassword(callContext context.Cont
 		}
 		return err
 	}
-	return commandLine.password.change(newPassword, relock)
+	return commandLine.password.change(callContext, newPassword, relock)
 }

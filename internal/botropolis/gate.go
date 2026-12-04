@@ -110,9 +110,10 @@ func (gate GateCommandLine) Challenge(callContext context.Context, account strin
 // Check checks answer, as the app sent it, with the running `gate check
 // --serve`, started first when none runs, unless Stop has ended it; one
 // that fails is stopped, so the next answer starts it afresh, as is one
-// that takes longer than its wait or than callContext's deadline leaves. An answer that is no JSON is
-// refused without it. Answers are checked one at a time, one waiting its
-// turn no longer than callContext allows.
+// that takes longer than its wait or than callContext's deadline
+// leaves. An answer that is no JSON is refused without it. Answers are
+// checked one at a time, one waiting its turn no longer than
+// callContext allows.
 func (gate GateCommandLine) Check(callContext context.Context, answer []byte) (GateChecked, error) {
 	var line bytes.Buffer
 	var err error

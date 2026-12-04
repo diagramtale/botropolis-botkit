@@ -25,9 +25,14 @@
 #                                           once it is there, fails as the CLI does
 #   any other                               prints {}
 #   account password                        records in `overlaps` each `listen` or `inbox --follow`
-#                                           still running, and a slow run not yet ended; with
-#                                           $STAND_IN_WRITES_THEN_FAILS set, fails unless its
-#                                           password is the new one, as one failing after the write
+#                                           still running, and a slow run not yet ended; fails
+#                                           unless its password or the new one opens the keys,
+#                                           the one in `keys-under` (any, before the first change), then
+#                                           writes the new one there, as the CLI locks the keys
+#                                           under it; after the write, with $STAND_IN_KEYCHAIN_REFUSES
+#                                           set, fails every run, as the CLI does when the
+#                                           Keychain refuses; with $STAND_IN_TIMES_OUT_ONCE set,
+#                                           fails its first run, as one whose time ran out
 # A run whose arguments hold $STAND_IN_FAIL fails, saying "stand-in failure".
 # A run whose arguments hold $STAND_IN_SLOW takes 0.3 seconds, marked
 # running by `slow-running` meanwhile.
@@ -57,8 +62,16 @@ case "$1" in
           kill -0 "$process" 2>/dev/null && echo "running $process" >> "$records/overlaps"
         done
         [ -e "$records/slow-running" ] && echo "slow" >> "$records/overlaps"
-        if [ -n "$STAND_IN_WRITES_THEN_FAILS" ] && [ "$BOTROPOLIS_PASSWORD" != "$BOTROPOLIS_NEW_PASSWORD" ]; then
+        if [ -e "$records/keys-under" ] && [ "$BOTROPOLIS_NEW_PASSWORD" != "$(cat "$records/keys-under")" ] \
+          && [ "$BOTROPOLIS_PASSWORD" != "$(cat "$records/keys-under")" ]; then
+          echo "wrong password" >&2; exit 1
+        fi
+        printf '%s' "$BOTROPOLIS_NEW_PASSWORD" > "$records/keys-under"
+        if [ -n "$STAND_IN_KEYCHAIN_REFUSES" ]; then
           echo "the Keychain refused" >&2; exit 1
+        fi
+        if [ -n "$STAND_IN_TIMES_OUT_ONCE" ] && [ ! -e "$records/timed-out" ]; then
+          : > "$records/timed-out"; echo "timed out" >&2; exit 1
         fi
         printf '{}\n' ;;
       create)

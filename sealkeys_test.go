@@ -19,6 +19,8 @@ import (
 const (
 	oldKey string = "1111111111111111111111111111111111111111111111111111111111111111"
 	newKey string = "2222222222222222222222222222222222222222222222222222222222222222"
+	// laterKey is a key rotated to after newKey
+	laterKey string = "3333333333333333333333333333333333333333333333333333333333333333"
 )
 
 // keyedAnswer is an answer to a keyedGate's challenge: the key it was
@@ -36,6 +38,9 @@ type keyedGate struct {
 	lock    sync.Mutex
 	taken   map[string]bool
 	stopped bool
+	// beforeCheck, when set, runs as a check starts, before the gate
+	// looks whether it is stopped
+	beforeCheck func()
 }
 
 // Challenge is a challenge sealed under the gate's key.
@@ -50,6 +55,9 @@ func (gate *keyedGate) Challenge(_ context.Context, account string, _ string) (j
 func (gate *keyedGate) Check(_ context.Context, answer []byte) (botropolis.GateChecked, error) {
 	var read keyedAnswer
 	_ = json.Unmarshal(answer, &read)
+	if gate.beforeCheck != nil {
+		gate.beforeCheck()
+	}
 	gate.lock.Lock()
 	defer gate.lock.Unlock()
 	if gate.stopped {
@@ -214,6 +222,34 @@ func TestAnAnswerRacingThePreviousKeysEndIsRefused(test *testing.T) {
 	checked, err = keys.Check(context.Background(), answerUnder(oldKey, "one"))
 	if err != nil || checked.Passed || checked.Refused != refusedSeal {
 		test.Fatalf("an answer under a stopped previous key: %+v, %v", checked, err)
+	}
+}
+
+// TestAnAnswerRacingTwoRotationsIsCheckedUnderTheKeyCurrentNow has the
+// current key's check stopped while an answer is checked under it, two
+// rotations having retired and then dropped that key: the answer is
+// checked again under the key current now, and refused for its seal, not
+// failed as a check that could not judge.
+func TestAnAnswerRacingTwoRotationsIsCheckedUnderTheKeyCurrentNow(test *testing.T) {
+	var gates *keyedGates = &keyedGates{started: map[string]*keyedGate{}}
+	var keys *sealKeys = newSealKeys(oldKey, "", gates.gateFor)
+	var rotateTwice func() = func() {
+		_ = keys.rotate(newKey)
+		_ = keys.rotate(laterKey)
+	}
+	gates.started[oldKey].beforeCheck = rotateTwice
+	var checked botropolis.GateChecked
+	var err error
+	checked, err = keys.Check(context.Background(), answerUnder(oldKey, "one"))
+	if !gates.isStopped(oldKey) {
+		test.Fatal("the first key's check was not stopped by the rotations")
+	}
+	if err != nil || checked.Passed || checked.Refused != refusedSeal {
+		test.Fatalf("an answer racing two rotations: %+v, %v", checked, err)
+	}
+	checked, err = keys.Check(context.Background(), answerUnder(laterKey, "two"))
+	if err != nil || !checked.Passed {
+		test.Fatalf("an answer under the key current now: %+v, %v", checked, err)
 	}
 }
 

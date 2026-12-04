@@ -505,15 +505,20 @@ func (kit *Kit) RotateSealKey(newSealKey string) error {
 
 // ChangePassword locks the bot's keys under newPassword, while botkit
 // runs, opening them with the password botkit runs with, in one
-// transaction: `listen` and `inbox --follow` stopped first, as a running
-// `listen` would lock them under the old password again; then runs every
-// later command, and those two again at once, with newPassword. The gate
-// keeps answering, and messages that arrive meanwhile are delivered. From
-// then on only newPassword opens the keys: the provider saves it as
-// Config.Password for its next start, before calling this, so it is never
-// lost. Keys already under newPassword are left as they are, so calling
-// it again is safe; on an error, whether the keys changed is unknown, so
-// the provider calls it again with the same newPassword.
+// transaction: `listen` and `inbox --follow` stopped first, as a
+// running `listen` would lock them under the old password again; then
+// runs every later command, and those two again at once, with
+// newPassword. The gate keeps answering, and messages that arrive
+// meanwhile are delivered. From then on only newPassword opens the
+// keys: the provider saves it as Config.Password for its next start,
+// before calling this, so it is never lost. Keys already under
+// newPassword are left as they are, so calling it again is safe. On an
+// error, whether the keys changed is unknown, and they may already be
+// under newPassword, as when the Keychain refuses it: the provider
+// calls it again with the same newPassword, or restarts with it. It
+// waits for the Handler's calls running to return, giving up when
+// callContext ends, so it is called from outside them: from a Handler
+// method it would wait on itself until callContext ended.
 func (kit *Kit) ChangePassword(callContext context.Context, newPassword string) error {
 	if newPassword == "" {
 		return errors.New("botkit: a new password is needed")

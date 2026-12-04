@@ -369,9 +369,13 @@ secret: the provider keeps both, and passes the new one in.
 **The password: `Kit.ChangePassword(ctx, newPassword)`.**
 
 1. botkit stops its own `listen` and `inbox --follow`, and waits for
-   any other command of the bot's to end. A running `listen` locks the
-   keys under the password it started with whenever it saves them (a new
-   encryption key, a device revoked), so it would undo the change.
+   them to end, the event being handled included, and for any other
+   command of the bot's to end, for as long as the call's context
+   allows. A running `listen` locks the keys under the password it
+   started with whenever it saves them (a new encryption key, a device
+   revoked), so it would undo the change. A handler that sends meanwhile
+   still sends, with the old password, before the change; a `Handler`
+   method never calls `ChangePassword`, which would wait on it.
 2. botkit runs freechat's `botropolis account password` command. It
    opens the profile's keys with the password botkit is running with
    (`BOTROPOLIS_PASSWORD`) and locks them under the new one
@@ -385,15 +389,17 @@ secret: the provider keeps both, and passes the new one in.
 4. From then on, only the new password opens the keys. The admin's next
    start uses the new password in `Config.Password`.
 
-A change can fail after the keys were written: the Keychain refusing
-the new password, or the command's time running out. botkit then runs
-the command again with the new password as the current one, which
-succeeds, writing nothing, only if the keys already open with it; if so,
-the change is taken as made. If `ChangePassword` still returns an error,
-whether the keys changed is unknown: the admin calls it again with the
-same new password, which finishes the change or makes it. The bot keeps
-running with the old password meanwhile, which is right while the keys
-are still under it.
+A change can fail after the keys were written. When the command's time
+runs out, botkit runs it again with the new password as the current
+one, which succeeds only if the keys already open with it; if so, the
+change is taken as made. When the Keychain refuses the new password,
+the command fails on every run, though the keys are already under the
+new one, so `ChangePassword` returns the error and the bot goes on with
+the old password, which no longer opens them: the admin calls it again
+once the Keychain takes the password, or restarts the bot with the new
+one, saved in `Config.Password` before the call. Whenever
+`ChangePassword` returns an error, whether the keys changed is unknown,
+and either of these finishes it.
 
 The write is all or nothing: a crash mid-change leaves the keys under
 the old password or the new one, and the admin has both. While the bot
@@ -543,20 +549,25 @@ welcome model judge it, returning what the welcome learned as
     (§Rotating the secrets), approved by the requester (2026-12-04).
     freechat: `botropolis account password` re-locks the profile's keys
     from `BOTROPOLIS_PASSWORD` to `BOTROPOLIS_NEW_PASSWORD`, read and
-    written in one transaction, at the iterations they were locked
-    with. If they already open with the new password, it succeeds and
-    changes nothing. A wrong current password fails and changes
-    nothing. A password the Keychain kept is replaced by the new one. It
-    prints no password. Covered by tests in core and the CLI. botkit:
-    `Kit.ChangePassword` stops `listen` and `inbox --follow` and waits
-    for every other command to end, runs it with the password botkit
-    runs with, then runs every later command, `listen` and `inbox
-    --follow` with the new password, starting those two again at once
-    with nothing reported. A change that fails after its write is
-    taken as made. Tests show the bot working with the new password
-    after the change, with no restart; nothing running beside the
-    change; a change failing after its write taken as made; a failed
-    one keeping the old password; and an empty new password refused. The guide's *Your secrets* gives the steps.
+    written in one transaction, at the iterations they were locked with.
+    If they already open with the new password, it succeeds and changes
+    nothing. A wrong current password fails and changes nothing. A
+    password the Keychain kept is replaced by the new one. It prints no
+    password. Covered by tests in core and the CLI. botkit:
+    `Kit.ChangePassword` stops `listen` and `inbox --follow` and waits,
+    while its context lasts, for them, an event's handler included, and
+    every other command to end; runs it with the password botkit runs
+    with; then runs every later command, `listen` and `inbox --follow`
+    with the new password, starting those two again at once with nothing
+    reported. A change whose time ran out after its write is taken as
+    made; one the Keychain refuses returns its error. Tests show the bot
+    working with the new password after the change, with no restart;
+    nothing running beside the change; a handler sending during the
+    change, both ending; the change relocking only once the long runs
+    have ended, and giving up when its context ends; a change failing
+    after its write taken as made; a Keychain refusal returned; a failed
+    one keeping the old password; and an empty new password refused. The
+    guide's *Your secrets* gives the steps.
 
 ## Open
 

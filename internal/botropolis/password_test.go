@@ -5,6 +5,7 @@ package botropolis
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,12 +172,12 @@ func TestAChangeWaitsForACommandRunning(test *testing.T) {
 }
 
 // TestAChangeFailingAfterItsWriteIsTakenAsMade has `account password`
-// fail after writing the keys, as one whose Keychain update fails does:
-// asked again with the new password as the current one, it holds, so the
+// write the keys and then fail, as one whose time ran out does: asked
+// again with the new password as the current one, it holds, so the
 // change is taken as made and later commands run with the new password.
 func TestAChangeFailingAfterItsWriteIsTakenAsMade(test *testing.T) {
 	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "the-old")
-	test.Setenv("STAND_IN_WRITES_THEN_FAILS", "1")
+	test.Setenv("STAND_IN_TIMES_OUT_ONCE", "1")
 	var err error
 	if err = commandLine.ChangePassword(context.Background(), "the-new"); err != nil {
 		test.Fatal(err)
@@ -188,6 +189,175 @@ func TestAChangeFailingAfterItsWriteIsTakenAsMade(test *testing.T) {
 	if len(sends) != 1 || !strings.Contains(sends[0], "BOTROPOLIS_PASSWORD=the-new\n") {
 		test.Fatalf("a later command's environment: %q", sends)
 	}
+}
+
+// TestAKeychainRefusingTheNewPasswordFailsTheChange has `account
+// password` write the keys and then fail on every run, as the CLI does
+// while the Keychain refuses the new password: asking again fails too,
+// so the error is returned, though the keys are under the new password,
+// and later commands still run with the old one until the provider calls
+// it again or restarts with the new one.
+func TestAKeychainRefusingTheNewPasswordFailsTheChange(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "the-old")
+	test.Setenv("STAND_IN_KEYCHAIN_REFUSES", "1")
+	var err error = commandLine.ChangePassword(context.Background(), "the-new")
+	if err == nil || !strings.Contains(err.Error(), "the Keychain refused") {
+		test.Fatalf("error %v", err)
+	}
+	if recorded(test, "keys-under") != "the-new" {
+		test.Fatalf("the keys are under %q", recorded(test, "keys-under"))
+	}
+	var changes []string = runEnvironments(test, "account password")
+	if len(changes) != 2 || !strings.Contains(changes[1], "BOTROPOLIS_PASSWORD=the-new\n") {
+		test.Fatalf("not asked again with the new password: %q", changes)
+	}
+	if err = commandLine.Send(context.Background(), "person-1", "hello"); err != nil {
+		test.Fatal(err)
+	}
+	var sends []string = runEnvironments(test, "send")
+	if len(sends) != 1 || !strings.Contains(sends[0], "BOTROPOLIS_PASSWORD=the-old\n") {
+		test.Fatalf("a later command's environment: %q", sends)
+	}
+}
+
+// TestAChangeWhileAHandlerSendsEndsWithBoth changes the password while
+// `inbox --follow`'s handler is handling an event and sends once the
+// change has started, as a handler answering a person does: the send
+// runs, the handler returns, and the change is made after it, neither
+// waiting on the other for ever.
+func TestAChangeWhileAHandlerSendsEndsWithBoth(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "the-old")
+	commandLine.restartDelay = time.Hour
+	var events string = filepath.Join(test.TempDir(), "events")
+	var err error
+	if err = os.WriteFile(events, []byte(`{"id":3,"type":"contact_removed","contact":"p"}`+"\n"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	test.Setenv("STAND_IN_EVENTS", events)
+	var runContext context.Context
+	var stop context.CancelFunc
+	runContext, stop = context.WithCancel(context.Background())
+	defer stop()
+	var handling chan struct{} = make(chan struct{})
+	var changing chan struct{} = make(chan struct{})
+	var sent chan error = make(chan error, 1)
+	var once sync.Once
+	var answer func() = func() {
+		close(handling)
+		<-changing
+		// the change has reached its wait for `inbox --follow` to end
+		time.Sleep(100 * time.Millisecond)
+		sent <- commandLine.Send(context.Background(), "p", "hello")
+	}
+	var handle func(InboxEvent) = func(InboxEvent) { once.Do(answer) }
+	var followed chan struct{} = make(chan struct{})
+	var follow func() = func() {
+		defer close(followed)
+		commandLine.FollowEvents(runContext, handle, func(error) {})
+	}
+	go follow()
+	<-handling
+	var changed chan error = make(chan error, 1)
+	var change func() = func() {
+		changed <- commandLine.ChangePassword(context.Background(), "the-new")
+	}
+	go change()
+	close(changing)
+	select {
+	case err = <-changed:
+	case <-time.After(5 * time.Second):
+		test.Fatal("the change and the handler wait on each other")
+	}
+	if err != nil {
+		test.Fatal(err)
+	}
+	if err = <-sent; err != nil {
+		test.Fatal(err)
+	}
+	stop()
+	<-followed
+	if overlaps() != "" {
+		test.Errorf("account password ran beside: %q", overlaps())
+	}
+	var sends []string = runEnvironments(test, "send")
+	if len(sends) != 1 || !strings.Contains(sends[0], "BOTROPOLIS_PASSWORD=the-old\n") {
+		test.Fatalf("the handler's send's environment: %q", sends)
+	}
+}
+
+// TestAChangeRelocksOnlyOnceTheLongRunsHaveEnded holds a long run
+// started: a change ends its context at once, but relocks only once the
+// run has said it ended.
+func TestAChangeRelocksOnlyOnceTheLongRunsHaveEnded(test *testing.T) {
+	var held *password = newPassword("the-old")
+	var runContext context.Context
+	var stop func()
+	var err error
+	if runContext, _, stop, err = held.forLongRun(context.Background()); err != nil {
+		test.Fatal(err)
+	}
+	var relocked chan string = make(chan string, 1)
+	var relock func(current string) error = func(current string) error {
+		relocked <- current
+		return nil
+	}
+	var changed chan error = make(chan error, 1)
+	var change func() = func() {
+		changed <- held.change(context.Background(), "the-new", relock)
+	}
+	go change()
+	<-runContext.Done()
+	if !changedDuring(runContext) {
+		test.Fatalf("the long run ended with %v", context.Cause(runContext))
+	}
+	select {
+	case <-relocked:
+		test.Fatal("relocked while the long run had not ended")
+	case <-time.After(100 * time.Millisecond):
+	}
+	stop()
+	var current string = <-relocked
+	if current != "the-old" {
+		test.Fatalf("relocked with %q", current)
+	}
+	if err = <-changed; err != nil {
+		test.Fatal(err)
+	}
+	var value string
+	if _, value, stop, err = held.forLongRun(context.Background()); err != nil || value != "the-new" {
+		test.Fatalf("the next long run starts with %q, %v", value, err)
+	}
+	stop()
+}
+
+// TestAChangeGivesUpWhenItsContextEnds holds a long run that never
+// ends: the change gives up when its context ends, relocking nothing,
+// and long runs start again with the password before.
+func TestAChangeGivesUpWhenItsContextEnds(test *testing.T) {
+	var held *password = newPassword("the-old")
+	var stop func()
+	var err error
+	if _, _, stop, err = held.forLongRun(context.Background()); err != nil {
+		test.Fatal(err)
+	}
+	defer stop()
+	var relock func(current string) error = func(string) error {
+		test.Error("relocked while a long run ran")
+		return nil
+	}
+	var changeContext context.Context
+	var cancel context.CancelFunc
+	changeContext, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err = held.change(changeContext, "the-new", relock); !errors.Is(err, context.DeadlineExceeded) {
+		test.Fatalf("error %v", err)
+	}
+	var value string
+	var again func()
+	if _, value, again, err = held.forLongRun(context.Background()); err != nil || value != "the-old" {
+		test.Fatalf("the next long run starts with %q, %v", value, err)
+	}
+	again()
 }
 
 // TestAFailedChangeKeepsThePassword has `account password` fail: the

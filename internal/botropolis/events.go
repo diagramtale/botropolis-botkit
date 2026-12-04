@@ -154,9 +154,12 @@ func (commandLine BotropolisCommandLine) KeepOnline(runningContext context.Conte
 		var runContext context.Context
 		var current string
 		var stop func()
-		runContext, current, stop = commandLine.password.forLongRun(runningContext)
+		var err error
+		if runContext, current, stop, err = commandLine.password.forLongRun(runningContext); err != nil {
+			return err
+		}
 		defer stop()
-		var err error = commandLine.command(runContext, current, "listen").Run()
+		err = commandLine.command(runContext, current, "listen").Run()
 		if changedDuring(runContext) {
 			return errPasswordChanged
 		}
@@ -178,9 +181,12 @@ func (commandLine BotropolisCommandLine) FollowEvents(runningContext context.Con
 		var runContext context.Context
 		var current string
 		var stop func()
-		runContext, current, stop = commandLine.password.forLongRun(runningContext)
+		var err error
+		if runContext, current, stop, err = commandLine.password.forLongRun(runningContext); err != nil {
+			return err
+		}
 		defer stop()
-		var err error = commandLine.followOnce(runContext, current, handle)
+		err = commandLine.followOnce(runContext, current, handle)
 		if changedDuring(runContext) {
 			return errPasswordChanged
 		}
