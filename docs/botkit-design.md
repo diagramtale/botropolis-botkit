@@ -429,7 +429,9 @@ The `Password` and `Gate` fields, mounting `GateHandler` with
 requester (2026-12-04, *"Approve these API changes"*).
 
 `Profile`, `CLI`, `Password`, `Gate` and `SealKey` are required; the
-rest take their defaults when left out. `Remove` returns nil once the
+rest take their defaults when left out. `PassKey` and `PassKeyIdentifier`,
+together or neither, sign each pass (§A pass signed by the provider's
+key). `Remove` returns nil once the
 person is removed and `Removed` has returned nil, or once botkit finds
 them let in again during the removal, when they are left in and
 `Removed` is not called. It returns `ctx`'s error when `ctx` ends first,
@@ -546,6 +548,35 @@ not undo that.
 
 Neither needs a restart. The seal key needs no freechat change, because
 the CLI already names a bad seal as `seal`.
+
+### A pass signed by the provider's key (instant contacts)
+
+Botropolis task 291, freechat's
+[`docs/instant-contacts-design.md`](https://github.com/diagramtale/freechat/blob/main/docs/instant-contacts-design.md)
+§4 and §8, approved by CobbleStamp (freechat #1659): our onboarding
+gate's pass carries the Guide's acceptance of the person and our
+signature, so their app adds the Guide at once, with no confirmation.
+The pass is built here, so the change is here; CobbleStamp picked
+having botkit changed for it (2026-12-08, *"Add botkit to the task"*,
+in their 1:1 chat with botropolis-291), as one optional setting that
+signs the pass and adds the bot's acceptance. The rest below is
+proposed by botropolis-291.
+
+- `Config.PassKey`, the Ed25519 private key's 32-byte seed in base64,
+  kept secret, and `Config.PassKeyIdentifier`, its ID in freechat's key file
+  (`/.well-known/botropolis-gate-keys.json`). Both or neither: `New`
+  refuses one alone, or a key that is not 32 bytes.
+- With a key, a pass naming the bot also carries `acceptance`, the bot's
+  `contact preaccept <account> --for 86400` as the CLI printed it, and
+  `signed`: `{key_id, issued_at, expires_at, signature}`, `expires_at` a
+  day after `issued_at`, the signature Ed25519 over `freechat gate pass
+  v1`, a zero byte, then the canonical JSON (keys sorted, no spaces) of
+  `{acceptance_nonce, contacts, expires_at, issued_at, passed_account}`,
+  in hex, as freechat's `gate_pass::sign` makes it.
+- **A failure leaves the pass unsigned**, as with no key: an acceptance
+  that cannot be made is logged, and the pass goes as today's, which the
+  app asks the person about first. The person is still let in.
+- With no key, nothing changes.
 
 ### The gate's page step (freechat)
 
@@ -750,6 +781,14 @@ welcome model judge it, returning what the welcome learned as
     service that, unlike freechat (which clears a deleted trace's
     text), gives their text; a count of none refused; at most 1000
     asked for and given; and a failed read told.
+
+17. A pass signed by the provider's key (Botropolis task 291): with
+    `PassKey` and `PassKeyIdentifier` set, a pass carries the bot's acceptance
+    for the person and a signature freechat's check accepts (tests check
+    it against a fixed vector made by freechat's `gate_pass::sign`); an
+    acceptance that fails leaves the pass unsigned with the person still
+    let in; with no key the pass is as before; `New` refuses a key alone,
+    an ID alone or a key of the wrong size.
 
 ## Open
 

@@ -1,11 +1,15 @@
 // What the bot does as its own account: say who it is, let people in
-// through its allowlist or take them off it, and remove a contact.
+// through its allowlist or take them off it, accept one ahead, and remove
+// a contact.
 
 package botropolis
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -29,6 +33,21 @@ func (commandLine BotropolisCommandLine) AllowlistAdd(callContext context.Contex
 	var err error
 	_, err = commandLine.run(callContext, nil, false, "allowlist", "add", account)
 	return err
+}
+
+// Preaccept makes the profile's acceptance of the account, holding for
+// the seconds given, as `contact preaccept` prints it.
+func (commandLine BotropolisCommandLine) Preaccept(callContext context.Context, account string, seconds int) (json.RawMessage, error) {
+	var output []byte
+	var err error
+	if output, err = commandLine.run(callContext, nil, false, "contact", "preaccept", account, "--for", strconv.Itoa(seconds)); err != nil {
+		return nil, err
+	}
+	var trimmed []byte = bytes.TrimSpace(output)
+	if !json.Valid(trimmed) {
+		return nil, errors.New("botropolis contact preaccept printed no JSON")
+	}
+	return json.RawMessage(trimmed), nil
 }
 
 // AllowlistRemove takes the account off the profile's allowlist, so a

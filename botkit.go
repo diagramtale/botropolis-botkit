@@ -16,6 +16,7 @@ package botkit
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,13 @@ type Config struct {
 	// pages, when botkit's check alone lets a person in and Validate is
 	// never called.
 	LandingPage string
+	// PassKey, when not "", signs each pass, which then carries the bot's
+	// acceptance of the person, so their app adds the bot at once: the
+	// Ed25519 private key's 32-byte seed in base64, kept secret. PassKeyIdentifier
+	// is its ID in freechat's key file; both or neither
+	// (docs/botkit-design.md §A pass signed by the provider's key).
+	PassKey           string
+	PassKeyIdentifier string
 	// Sessions bounds the sessions loaded at once.
 	Sessions SessionConfig
 	// Limits are the gate's and the messages' caps.
@@ -150,6 +158,7 @@ type botAccount interface {
 	TracesFrom(callContext context.Context, person string, author string, count int) ([]botropolis.HistoryMessage, error)
 	SendHiddenTrace(callContext context.Context, person string, text string) error
 	AllowlistAdd(callContext context.Context, account string) error
+	Preaccept(callContext context.Context, account string, seconds int) (json.RawMessage, error)
 	AllowlistRemove(callContext context.Context, account string) error
 	RemoveContact(callContext context.Context, account string) error
 	Done(callContext context.Context, eventNumber int64) error
@@ -194,7 +203,9 @@ const stripes int = 64
 
 // Kit is botkit running for one bot.
 type Kit struct {
-	config   Config
+	config Config
+	// passKey signs each pass; nil for none.
+	passKey  ed25519.PrivateKey
 	handler  Handler
 	bot      botAccount
 	keys     *sealKeys
@@ -260,6 +271,9 @@ func New(config Config, handler Handler) (*Kit, error) {
 			return nil, fmt.Errorf("botkit: Config.LandingPage: %w", err)
 		}
 	}
+	if _, err = passKeyOf(config); err != nil {
+		return nil, err
+	}
 	if handler == nil {
 		return nil, errors.New("botkit: a Handler is needed")
 	}
@@ -287,7 +301,9 @@ func httpsAddress(address string) error {
 // seal key given.
 func newKit(config Config, handler Handler, bot botAccount, gateFor func(key string) gateCommands) *Kit {
 	config = withDefaults(config)
-	var kit *Kit = &Kit{config: config, handler: handler, bot: bot, keys: newSealKeys(config.SealKey, config.PreviousSealKey, gateFor), log: config.Log, retry: firstRetry, cacheWait: cacheWait, tickerFor: time.NewTicker, pending: map[string]waiting{}, arriving: map[string]chan struct{}{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
+	var passKey ed25519.PrivateKey
+	passKey, _ = passKeyOf(config)
+	var kit *Kit = &Kit{config: config, passKey: passKey, handler: handler, bot: bot, keys: newSealKeys(config.SealKey, config.PreviousSealKey, gateFor), log: config.Log, retry: firstRetry, cacheWait: cacheWait, tickerFor: time.NewTicker, pending: map[string]waiting{}, arriving: map[string]chan struct{}{}, data: map[string]known{}, told: map[string]bool{}, removing: map[string]bool{}}
 	kit.base, kit.stop = context.WithCancel(context.Background())
 	kit.limits = limits.NewLimits(config.Limits.AdmissionsPerHour, config.Limits.ChallengesPerMinute, config.Limits.AllChallengesPerMinute, config.Limits.MessagesPerMinute)
 	kit.ledger = inbox.NewLedger(bot, config.Log)
@@ -399,6 +415,9 @@ func (kit *Kit) admit(callContext context.Context, account string, data json.Raw
 	change.Unlock()
 	if err != nil {
 		return gate.Pass{}, err
+	}
+	if kit.passKey != nil {
+		kit.signPass(callContext, account, &pass)
 	}
 	kit.lock.Lock()
 	kit.pending[account] = waiting{data: append(json.RawMessage(nil), data...), since: time.Now()}

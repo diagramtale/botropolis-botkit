@@ -65,7 +65,8 @@ internal, so a provider cannot reach another account's chat
 
 - **Botropolis**, through the `botropolis` CLI on the same machine: the
   bot's account, `listen`, its inbox, messages, history, its allowlist and
-  contacts, `gate challenge` and `gate check`.
+  contacts, `gate challenge` and `gate check`, and `contact preaccept`
+  for a pass signed by the provider's key.
 - **The person's app**: opens the gate link and the provider's pages,
   solves the challenge, signs it with what the pages gathered, and adds
   the bot on the pass (freechat's gate page step,
