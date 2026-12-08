@@ -49,7 +49,11 @@ err = kit.Remove(ctx, account)
 bot runs, with no interruption, and `Config.PreviousSealKey` keeps a
 retired seal key accepted for an hour after a restart
 ([`docs/bot-developer-guide.html`](docs/bot-developer-guide.html), *Your
-secrets*).
+secrets*). `Config.PassKey` and `Config.PassKeyIdentifier`, optional, sign each
+pass and add the bot's acceptance of the person to it, so their app adds
+the bot at once
+([`docs/botkit-design.md`](docs/botkit-design.md) §A pass signed by the
+provider's key).
 
 `myHandler` implements `botkit.Handler`: `Validate`, `Admitted`,
 `Messages` and `Removed`. `Config.Events` and `Kit.Handle` register a

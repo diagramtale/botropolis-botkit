@@ -67,6 +67,8 @@ type account struct {
 	beforeReturning func(request string)
 	// history is what Latest gives beside the bot's sends, by person.
 	history map[string][]botropolis.HistoryMessage
+	// preaccepted are the acceptances Preaccept made, "<person> for <seconds>".
+	preaccepted []string
 	// failures are how many times each named command still fails.
 	failures map[string]int
 	// tries counts each named command's calls, failed or not.
@@ -228,6 +230,18 @@ func (bot *account) AllowlistAdd(_ context.Context, person string) error {
 	defer bot.lock.Unlock()
 	bot.allowlist[person] = true
 	return nil
+}
+
+// Preaccept makes an acceptance of the person naming a nonce, unless
+// "preaccept" fails, recording what it was asked.
+func (bot *account) Preaccept(_ context.Context, person string, seconds int) (json.RawMessage, error) {
+	if bot.failing("preaccept") {
+		return nil, errors.New("preaccept failed")
+	}
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	bot.preaccepted = append(bot.preaccepted, fmt.Sprintf("%s for %d", person, seconds))
+	return json.RawMessage(`{"v":1,"for":"` + person + `","nonce":"00112233445566778899aabbccddeeff"}`), nil
 }
 
 // AllowlistRemove takes the account off, unless it fails.

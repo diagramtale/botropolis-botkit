@@ -12,7 +12,8 @@
 // with anything but a JSON object, which `gate check` passes, is refused
 // before the Validator is asked or a place taken under the hour's cap.
 // Both valid: the person is let in, answering {"passed": true, "bot",
-// "contacts", "bundle": null}. Either not: {"passed": false}, its reason
+// "contacts", "bundle": null}, and with the provider's key "acceptance"
+// and "signed". Either not: {"passed": false}, its reason
 // never said, which sends the app back to the pages with a fresh
 // challenge. Status 429 is the limits'; 503, the provider's Validator or
 // the admission failing. Nothing about the person is logged but their
@@ -73,6 +74,21 @@ type Pass struct {
 	Contacts     []string        `json:"contacts,omitempty"`
 	Bundle       json.RawMessage `json:"bundle"`
 	ProviderData json.RawMessage `json:"provider_data,omitempty"`
+	// Acceptance is the bot's acceptance of the person, made ahead, and
+	// Signed the provider's signature over the pass, when it has a key
+	// (docs/botkit-design.md §A pass signed by the provider's key).
+	Acceptance json.RawMessage `json:"acceptance,omitempty"`
+	Signed     *Signed         `json:"signed,omitempty"`
+}
+
+// Signed is a pass's signature, as freechat's gate_pass::PassSigned reads
+// it: the key's ID, when it was signed and stops holding, in seconds since
+// 1970, and the Ed25519 signature in hex.
+type Signed struct {
+	KeyIdentifier string `json:"key_id"`
+	IssuedAt      int64  `json:"issued_at"`
+	ExpiresAt     int64  `json:"expires_at"`
+	Signature     string `json:"signature"`
 }
 
 // ErrNotReady is an admission before the bot's account is known.

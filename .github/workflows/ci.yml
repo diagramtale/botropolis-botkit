@@ -1,5 +1,6 @@
-# Runs the repository's checks on every pull request and on main, on the
-# organisation's self-hosted runners, as onboarding-bot's CI does.
+# Runs the repository's checks on every pull request and on main, on
+# GitHub's runners: free for this public repository, and no fork's pull
+# request runs code on the organisation's own machines (task 291).
 name: CI
 
 on:
@@ -9,7 +10,7 @@ on:
 
 jobs:
   check:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
