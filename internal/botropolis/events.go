@@ -24,6 +24,11 @@ const (
 	EventContactRemoved     string = "contact_removed"
 	EventCapabilityResult   string = "capability_result"
 	EventCapabilityProgress string = "capability_progress"
+	// EventCapabilitiesChanged is a person's list of capabilities
+	// changed, as the bot's devices keep it: a name, a description, a
+	// schema or a capability bundle's version; Account names the person
+	// (freechat docs/pluggable-capabilities-design.md §The bot side).
+	EventCapabilitiesChanged string = "capabilities_changed"
 	// EventOversized is botkit's own, never the CLI's: an event whose line
 	// is past largestLine, read only for its own top-level ID and author,
 	// so it is passed over rather than holding the inbox (the requester,
@@ -41,6 +46,8 @@ type InboxEvent struct {
 	From string `json:"from"`
 	// Contact is the account a contact_accepted or contact_removed names.
 	Contact string `json:"contact"`
+	// Account is the person a capabilities_changed names.
+	Account string `json:"account"`
 	// Conversation is where a message arrived: the sender's account ID
 	// for a direct chat, or a group's ID.
 	Conversation string `json:"conversation"`

@@ -65,6 +65,8 @@ type account struct {
 	// beforeReturning, when set, is run with each call's request before
 	// CallCapability returns it, as a result coming that soon.
 	beforeReturning func(request string)
+	// capabilities are what Capabilities lists, by person.
+	capabilities map[string][]botropolis.Capability
 	// messagesCalls are the Messages calls made: "<person> <capability>
 	// <arguments>".
 	messagesCalls []string
@@ -157,6 +159,13 @@ func (bot *account) CallCapability(_ context.Context, person string, capability 
 		hook(request)
 	}
 	return request, nil
+}
+
+// Capabilities lists what the test set for person.
+func (bot *account) Capabilities(_ context.Context, person string) ([]botropolis.Capability, error) {
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	return bot.capabilities[person], nil
 }
 
 // Cancel records the request, unless it fails, once cancelHold, if set,
