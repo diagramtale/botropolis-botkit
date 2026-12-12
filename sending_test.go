@@ -45,6 +45,44 @@ func TestASendGoesToTheSessionsPersonAndAnswersItsHash(test *testing.T) {
 	}
 }
 
+// TestEveryKindIsSentAndEditedAsTheCapabilityTakesIt sends a progress, a
+// customised message and a contact card, and edits a progress's steps.
+func TestEveryKindIsSentAndEditedAsTheCapabilityTakesIt(test *testing.T) {
+	var bot *account = newAccount()
+	bot.messagesAnswers = map[string]json.RawMessage{messagesSend: json.RawMessage(`{"hash":"h9"}`), messagesEdit: json.RawMessage(`{}`)}
+	var personal *Session = &Session{account: alice, bot: bot}
+	var err error
+	var steps []ProgressStepAs = []ProgressStepAs{{Label: "Pack", State: "running"}}
+	if _, err = personal.SendMessageAs(context.Background(), MessageAs{Conversation: bob, Text: "Moving", Steps: steps, Status: "packing"}); err != nil {
+		test.Fatal(err)
+	}
+	if _, err = personal.SendMessageAs(context.Background(), MessageAs{Conversation: bob, Text: "Lunch", Template: "{{json.where}}", JSON: json.RawMessage(`{"where":"tacos"}`), Service: "action"}); err != nil {
+		test.Fatal(err)
+	}
+	if _, err = personal.SendMessageAs(context.Background(), MessageAs{Conversation: bob, ContactCard: "https://botropolis.app/c/x", Name: "Carol", Note: "neighbour"}); err != nil {
+		test.Fatal(err)
+	}
+	if err = personal.EditMessageAs(context.Background(), MessageEditAs{Conversation: bob, Message: "m1", Steps: []ProgressStepAs{{Label: "Pack", State: "done"}}}); err != nil {
+		test.Fatal(err)
+	}
+	var wanted []string = []string{
+		alice + " messages_send " + `{"conversation":"` + bob + `","text":"Moving","steps":[{"label":"Pack","state":"running"}],"status":"packing"}`,
+		alice + " messages_send " + `{"conversation":"` + bob + `","text":"Lunch","json":{"where":"tacos"},"template":"{{json.where}}","service":"action"}`,
+		alice + " messages_send " + `{"conversation":"` + bob + `","contact_card":"https://botropolis.app/c/x","name":"Carol","note":"neighbour"}`,
+		alice + " messages_edit " + `{"conversation":"` + bob + `","message":"m1","steps":[{"label":"Pack","state":"done"}]}`,
+	}
+	if len(bot.messagesCalls) != len(wanted) {
+		test.Fatalf("calls %q, wanted %q", bot.messagesCalls, wanted)
+	}
+	var index int
+	var call string
+	for index, call = range wanted {
+		if bot.messagesCalls[index] != call {
+			test.Errorf("call %d %q, wanted %q", index, bot.messagesCalls[index], call)
+		}
+	}
+}
+
 // TestEditDeleteAndReactGoToTheSessionsPerson edits, deletes and reacts:
 // each call names the session's person and its capability's arguments.
 func TestEditDeleteAndReactGoToTheSessionsPerson(test *testing.T) {
@@ -54,7 +92,7 @@ func TestEditDeleteAndReactGoToTheSessionsPerson(test *testing.T) {
 	}
 	var personal *Session = &Session{account: alice, bot: bot}
 	var err error
-	if err = personal.EditMessageAs(context.Background(), bob, "m1", "on my way, 5 min"); err != nil {
+	if err = personal.EditMessageAs(context.Background(), MessageEditAs{Conversation: bob, Message: "m1", Text: "on my way, 5 min"}); err != nil {
 		test.Fatal(err)
 	}
 	if err = personal.DeleteMessageAs(context.Background(), bob, "m1"); err != nil {
@@ -90,7 +128,7 @@ func TestACallMissingWhatItNeedsIsRefusedBeforeAnyCallAndARefusalKeptByItsCode(t
 	if _, err = personal.SendMessageAs(context.Background(), MessageAs{Text: "hi"}); err == nil {
 		test.Error("a send with no conversation went")
 	}
-	if err = personal.EditMessageAs(context.Background(), bob, "", "x"); err == nil {
+	if err = personal.EditMessageAs(context.Background(), MessageEditAs{Conversation: bob, Text: "x"}); err == nil {
 		test.Error("an edit with no message went")
 	}
 	if err = personal.DeleteMessageAs(context.Background(), "", "m1"); err == nil {
