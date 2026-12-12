@@ -491,6 +491,35 @@ request, err := session.CallCapability(ctx, tools[0].Name, modelsArguments)
   name, a description, a schema or a bundle's version). It runs in the
   person's Session, on their lane, as every handler by type does.
 
+### Acting as the person in their chats
+
+Botropolis task 350 then adds sending (freechat's
+`docs/send-messages-design.md`, approved by CobbleStamp, freechat
+#1836): with the person's consent, given apart from reading, a bot
+sends, edits and deletes messages and reacts in their 1:1 chats and
+groups as them, with nothing showing it was a bot. That design names
+botkit's four calls of the person's `Session`, reaching that person
+alone, as reading's do:
+
+```go
+hash, err := session.SendMessageAs(ctx, botkit.MessageAs{Conversation: group, Text: "On my way"})
+err = session.EditMessageAs(ctx, botkit.MessageEditAs{Conversation: group, Message: hash, Text: "On my way, 5 min"})
+err = session.DeleteMessageAs(ctx, group, hash)
+err = session.ReactAs(ctx, group, message, "👍", false)
+```
+
+Each runs `capabilities call <person> <person> messages_*` as reading's
+do. `MessageAs` takes every kind `messages_send` takes: a text, a
+thread reply, a JSON message, a question, a progress (`Steps`,
+`Status`), a customised message (`Template`, `JSON`, `People`,
+`Service`), a contact card (`ContactCard`, `Name`, `Note`) and a file;
+`MessageEditAs` a new text, a progress's steps or a customised message's
+parts. `MessageAs.File`, a path on the bot's machine, is made absolute; the
+person's device fetches it from the bot's `listen`. A call missing its
+conversation, message or emoji is refused before any call; a refusal is
+a `MessagesRefused` by its code, also `not_found`, `not_yours`,
+`too_large` and `rate_limited`.
+
 ### Event handlers by type
 
 ```go
@@ -858,6 +887,14 @@ welcome model judge it, returning what the welcome learned as
     a change naming nobody passed over (`capabilities_test.go`); and
     `capabilities <person>` run and read by the CLI's stand-in
     (`internal/botropolis/command_line_test.go`).
+
+20. Acting as the person (§Acting as the person in their chats): tests
+    show `SendMessageAs`, `EditMessageAs`, `DeleteMessageAs` and
+    `ReactAs` calling the session's person alone, the fields set and no
+    others as the arguments, every kind (a progress, a customised message,
+    a contact card) as the capability takes it, a file by its full path, a send's hash
+    decoded; a call missing what it needs refused before any call; and a
+    refusal kept as a `MessagesRefused` by its code.
 
 ## Open
 
