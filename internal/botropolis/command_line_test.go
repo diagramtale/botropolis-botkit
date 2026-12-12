@@ -484,3 +484,37 @@ func TestAMessagesCallGoesInTheDirectChatItsArgumentsOnStandardInput(test *testi
 		test.Errorf("the refusal's words are in the error: %v", err)
 	}
 }
+
+// TestCapabilitiesListsThePersonsCapabilitiesWithTheirBundles runs
+// `capabilities <person>` and reads each line, a bundle's command with
+// its bundle and a built-in one with none.
+func TestCapabilitiesListsThePersonsCapabilitiesWithTheirBundles(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "onboarding", "the-password")
+	var listing string = filepath.Join(test.TempDir(), "capabilities")
+	var lines string = `{"name":"editor_open","category":"computer_use","description":"Open the editor","input":{"type":"object"},"output":{"type":"object"},"bundle":{"id":"app.botropolis.live-editor","version":"1.1.0"},"devices":["04ab"]}` + "\n\n" +
+		`{"name":"panel_open","category":"computer_use","description":"Open a web panel","input":{"type":"object"},"output":{"type":"object"}}` + "\n"
+	var err error
+	if err = os.WriteFile(listing, []byte(lines), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	test.Setenv("STAND_IN_CAPABILITIES", listing)
+	var listed []Capability
+	if listed, err = commandLine.Capabilities(context.Background(), "person-1"); err != nil {
+		test.Fatal(err)
+	}
+	if len(listed) != 2 || listed[0].Name != "editor_open" || listed[0].Bundle == nil ||
+		listed[0].Bundle.Identifier != "app.botropolis.live-editor" || listed[0].Bundle.Version != "1.1.0" ||
+		listed[1].Name != "panel_open" || listed[1].Bundle != nil || string(listed[1].Input) != `{"type":"object"}` {
+		test.Errorf("listed %+v", listed)
+	}
+	var arguments string = recorded(test, "arguments")
+	if arguments != "capabilities person-1 --profile onboarding\n" {
+		test.Errorf("arguments %q", arguments)
+	}
+	if err = os.WriteFile(listing, []byte("not json\n"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	if _, err = commandLine.Capabilities(context.Background(), "person-1"); err == nil {
+		test.Error("a line that is not a capability was read")
+	}
+}
