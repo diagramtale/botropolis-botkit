@@ -60,7 +60,11 @@ provider's key).
 handler by event type, such as a capability's result, run as each
 arrives, beside `Messages`
 ([`docs/bot-developer-guide.html`](docs/bot-developer-guide.html), *Event
-handlers by type*). [`examples/echo`](examples/echo/main.go) is a
+handlers by type*). `Session.Capabilities`, `Session.ToolDefinitions` and
+`Kit.OnCapabilitiesChanged` read the person's capabilities, their
+capability bundles' commands as tools a bot hands its model
+([`docs/botkit-design.md`](docs/botkit-design.md) §Capabilities and tool
+definitions). [`examples/echo`](examples/echo/main.go) is a
 whole bot.
 
 botkit needs a `botropolis` CLI whose `gate challenge` takes `--pages`

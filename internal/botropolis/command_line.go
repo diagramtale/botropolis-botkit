@@ -180,6 +180,50 @@ func (commandLine BotropolisCommandLine) CallCapability(callContext context.Cont
 	return printed.Request, nil
 }
 
+// Capability is one capability of a person's account as `capabilities
+// <account>` lists it, one JSON object a line: its name, category, what
+// it does, its arguments' and result's JSON Schemas, and the capability
+// bundle it is a command of, none for one Botropolis builds in.
+type Capability struct {
+	Name        string          `json:"name"`
+	Category    string          `json:"category"`
+	Description string          `json:"description"`
+	Input       json.RawMessage `json:"input"`
+	Output      json.RawMessage `json:"output"`
+	Bundle      *BundleOf       `json:"bundle"`
+}
+
+// BundleOf is the capability bundle a capability is a command of.
+type BundleOf struct {
+	Identifier string `json:"id"`
+	Version    string `json:"version"`
+}
+
+// Capabilities lists the person's capabilities, as their devices sent
+// them to the bot's: none when none of theirs runs the app.
+func (commandLine BotropolisCommandLine) Capabilities(callContext context.Context, person string) ([]Capability, error) {
+	var output []byte
+	var err error
+	output, err = commandLine.run(callContext, nil, false, "capabilities", person)
+	if err != nil {
+		return nil, err
+	}
+	var listed []Capability
+	var line []byte
+	for _, line = range bytes.Split(output, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var capability Capability
+		if err = json.Unmarshal(line, &capability); err != nil {
+			return nil, errors.New("botropolis capabilities printed a line that is not a capability")
+		}
+		listed = append(listed, capability)
+	}
+	return listed, nil
+}
+
 // MessagesRefused is a Messages call the person's side, or the bot's own
 // `listen`, refused: its code alone, such as `denied` or `offline`, never
 // the words around it.

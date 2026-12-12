@@ -8,6 +8,7 @@
 #                                           messages_* prints {"result":{"capability":"<capability>"}},
 #                                           or, with $STAND_IN_MESSAGES_REFUSED set, fails as the CLI
 #                                           does, `botropolis: <that code>: <words>`
+#   capabilities <account>                  prints $STAND_IN_CAPABILITIES (a file), or nothing
 #   cancel <request>                        prints {"request":"<request>"}
 #   inbox --follow                          records its process ID in `inbox-processes`,
 #                                           prints $STAND_IN_EVENTS (a file), then waits,
@@ -85,6 +86,9 @@ case "$1" in
         : > "$made"; echo "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ;;
     esac ;;
   capabilities)
+    if [ "$2" != call ]; then
+      [ -n "$STAND_IN_CAPABILITIES" ] && cat "$STAND_IN_CAPABILITIES"; exit 0
+    fi
     case "$5" in
       messages_*)
         if [ -n "$STAND_IN_MESSAGES_REFUSED" ]; then

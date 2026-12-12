@@ -52,6 +52,11 @@ func (kit *Kit) handle(callContext context.Context, each botropolis.InboxEvent) 
 		// answered: no longer to be cancelled
 		kit.calls.ended(each.From, each.Request)
 	}
+	if each.Type == botropolis.EventCapabilitiesChanged && each.Account != "" {
+		// the person's own event, in their lane, though no message of theirs
+		each.From = each.Account
+		each.Conversation = each.Account
+	}
 	var handler EventHandler
 	if !ownedTypes[each.Type] {
 		handler = kit.registered(each.Type)

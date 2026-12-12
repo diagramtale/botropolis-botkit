@@ -462,6 +462,35 @@ take 2 to answer the first read's prompt. A refusal is a
 `MessagesRefused` naming its code alone (`denied`, `offline`,
 `timed_out`, …), never the words around it.
 
+### Capabilities and tool definitions
+
+Botropolis task 337 (freechat's `docs/pluggable-capabilities-design.md`
+§The bot side, approved by CobbleStamp, freechat #1804) asks for
+`Capabilities(account)`, `OnCapabilitiesChanged(handler)` and
+`ToolDefinitions(account)`. In botkit the account is the person's
+`Session`, as for reading their messages: proposed by botropolis-337,
+following CobbleStamp's pick for task 350, *"Session methods, no
+account argument"*, so they reach that person alone.
+
+```go
+capabilities, err := session.Capabilities(ctx)    // []botkit.Capability, each with its Bundle, nil when built in
+tools, err := session.ToolDefinitions(ctx)        // []botkit.ToolDefinition{Name, Description, InputSchema}
+err = kit.OnCapabilitiesChanged(func(ctx context.Context, session *botkit.Session, event botkit.Event) error { … })
+request, err := session.CallCapability(ctx, tools[0].Name, modelsArguments)
+```
+
+- `Capabilities` runs `botropolis capabilities <person>`, as the
+  person's devices sent them to the bot's: none when none runs the app.
+- `ToolDefinitions` is the listing's capability bundle commands of the
+  Computer Use category, each named for it with its own description and
+  input schema (an empty object's when it gives none); a built-in
+  capability is left out. `ToolDefinitionsOf` does the same with a
+  listing already read.
+- `OnCapabilitiesChanged` is `Kit.Handle` for `capabilities_changed`,
+  which `listen` tells only when the person's list really changed (a
+  name, a description, a schema or a bundle's version). It runs in the
+  person's Session, on their lane, as every handler by type does.
+
 ### Acting as the person in their chats
 
 Botropolis task 350 then adds sending (freechat's
@@ -850,7 +879,16 @@ welcome model judge it, returning what the welcome learned as
     naming no message refused before any call; and a refusal kept as a
     `MessagesRefused` by its code, its words in no error.
 
-19. Acting as the person (§Acting as the person in their chats): tests
+19. Capabilities and tool definitions (§Capabilities and tool
+    definitions; freechat's criterion 17): tests against the fake CLI
+    show `Capabilities` reading the person's listing with each bundle,
+    `ToolDefinitions` giving the bundles' Computer Use commands alone,
+    and `OnCapabilitiesChanged`'s handler told in the person's Session,
+    a change naming nobody passed over (`capabilities_test.go`); and
+    `capabilities <person>` run and read by the CLI's stand-in
+    (`internal/botropolis/command_line_test.go`).
+
+20. Acting as the person (§Acting as the person in their chats): tests
     show `SendMessageAs`, `EditMessageAs`, `DeleteMessageAs` and
     `ReactAs` calling the session's person alone, the fields set and no
     others as the arguments, every kind (a progress, a customised message,
