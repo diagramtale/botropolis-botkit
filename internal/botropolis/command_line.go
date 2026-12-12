@@ -26,6 +26,10 @@ import (
 // never holds a session or the inbox for ever.
 const commandTimeout time.Duration = 30 * time.Second
 
+// messagesTimeout bounds a Messages call, which waits up to 2 minutes for
+// the person to answer its prompt, and a download after it.
+const messagesTimeout time.Duration = 5 * time.Minute
+
 // largestFailureText is the most of a command's standard error a failure
 // quotes.
 const largestFailureText int = 300
@@ -62,23 +66,23 @@ func (commandLine BotropolisCommandLine) command(commandContext context.Context,
 // carrying a person's words (private) fails without quoting its
 // standard error, so neither can reach a log.
 func (commandLine BotropolisCommandLine) run(runContext context.Context, input []byte, private bool, arguments ...string) ([]byte, error) {
-	return commandLine.runWith(runContext, nil, input, private, arguments...)
+	return commandLine.runWith(runContext, commandTimeout, nil, input, private, arguments...)
 }
 
-// runWith is run, with more of the environment: a secret one command
-// alone needs. The password is held while it runs, so it never runs with
-// one the keys no longer open.
-func (commandLine BotropolisCommandLine) runWith(runContext context.Context, environment []string, input []byte, private bool, arguments ...string) ([]byte, error) {
+// runWith is run, within limit, with more of the environment: a secret
+// one command alone needs. The password is held while it runs, so it
+// never runs with one the keys no longer open.
+func (commandLine BotropolisCommandLine) runWith(runContext context.Context, limit time.Duration, environment []string, input []byte, private bool, arguments ...string) ([]byte, error) {
 	commandLine.password.lock.RLock()
 	defer commandLine.password.lock.RUnlock()
-	return commandLine.runAs(runContext, commandLine.password.value, environment, input, private, arguments...)
+	return commandLine.runAs(runContext, limit, commandLine.password.value, environment, input, private, arguments...)
 }
 
 // runAs is runWith, with the password current, not held.
-func (commandLine BotropolisCommandLine) runAs(runContext context.Context, current string, environment []string, input []byte, private bool, arguments ...string) ([]byte, error) {
+func (commandLine BotropolisCommandLine) runAs(runContext context.Context, limit time.Duration, current string, environment []string, input []byte, private bool, arguments ...string) ([]byte, error) {
 	var bounded context.Context
 	var cancel context.CancelFunc
-	bounded, cancel = context.WithTimeout(runContext, commandTimeout)
+	bounded, cancel = context.WithTimeout(runContext, limit)
 	defer cancel()
 	var command *exec.Cmd = commandLine.command(bounded, current, arguments...)
 	command.Env = append(command.Env, environment...)
@@ -92,7 +96,7 @@ func (commandLine BotropolisCommandLine) runAs(runContext context.Context, curre
 	var err error = command.Run()
 	if err != nil {
 		if errors.Is(bounded.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("botropolis %s: no answer within %s", arguments[0], commandTimeout)
+			return nil, fmt.Errorf("botropolis %s: no answer within %s", arguments[0], limit)
 		}
 		var said string = ""
 		if !private {
@@ -102,9 +106,29 @@ func (commandLine BotropolisCommandLine) runAs(runContext context.Context, curre
 			}
 			said = ": " + said
 		}
-		return nil, fmt.Errorf("botropolis %s: %w%s", arguments[0], err, said)
+		return nil, commandFailure{told: fmt.Sprintf("botropolis %s: %v%s", arguments[0], err, said), cause: err, said: complaint.String()}
 	}
 	return printed.Bytes(), nil
+}
+
+// commandFailure is a command that failed: what its error says, quoting
+// its standard error only for a command with no private words; and that
+// standard error whole, kept for refusalCode alone, never in the error's
+// text.
+type commandFailure struct {
+	told  string
+	cause error
+	said  string
+}
+
+// Error says which command failed, and how.
+func (failure commandFailure) Error() string {
+	return failure.told
+}
+
+// Unwrap is the command's own error, such as its exit status.
+func (failure commandFailure) Unwrap() error {
+	return failure.cause
 }
 
 // Send sends text to the person, as a text message, its text on standard
@@ -156,6 +180,69 @@ func (commandLine BotropolisCommandLine) CallCapability(callContext context.Cont
 	return printed.Request, nil
 }
 
+// MessagesRefused is a Messages call the person's side, or the bot's own
+// `listen`, refused: its code alone, such as `denied` or `offline`, never
+// the words around it.
+type MessagesRefused struct {
+	Code string
+}
+
+// Error names the refusal by its code.
+func (refused MessagesRefused) Error() string {
+	return "botropolis messages: " + refused.Code
+}
+
+// resultPrinted is what `capabilities call` prints of a Messages call.
+type resultPrinted struct {
+	Result json.RawMessage `json:"result"`
+}
+
+// CallMessages makes a Messages call (freechat's
+// docs/read-messages-design.md) to person's account, device to device
+// through the profile's running `listen`, its arguments, one JSON
+// object, on standard input; its result, within messagesTimeout. A
+// refusal is a MessagesRefused naming its code alone.
+func (commandLine BotropolisCommandLine) CallMessages(callContext context.Context, person string, capability string, arguments json.RawMessage) (json.RawMessage, error) {
+	var output []byte
+	var err error
+	output, err = commandLine.runWith(callContext, messagesTimeout, nil, arguments, true, "capabilities", "call", person, person, capability, "--args", "-")
+	if err != nil {
+		var code string
+		var refused bool
+		if code, refused = refusalCode(err); refused {
+			return nil, MessagesRefused{Code: code}
+		}
+		return nil, err
+	}
+	var printed resultPrinted
+	if err = json.Unmarshal(bytes.TrimSpace(output), &printed); err != nil || len(printed.Result) == 0 {
+		return nil, errors.New("botropolis capabilities call printed no result")
+	}
+	return printed.Result, nil
+}
+
+// refusalCode is the code a failed command's standard error named, as
+// `botropolis: <code>: <message>`, kept by err as commandFailure.
+func refusalCode(err error) (string, bool) {
+	var failed commandFailure
+	if !errors.As(err, &failed) {
+		return "", false
+	}
+	var said string = strings.TrimPrefix(strings.TrimSpace(failed.said), "botropolis: ")
+	var code string
+	var found bool
+	if code, _, found = strings.Cut(said, ":"); !found || code == "" {
+		return "", false
+	}
+	var each rune
+	for _, each = range code {
+		if (each < 'a' || each > 'z') && each != '_' {
+			return "", false
+		}
+	}
+	return code, true
+}
+
 // Cancel cancels a call the bot made, by its request ID.
 func (commandLine BotropolisCommandLine) Cancel(callContext context.Context, request string) error {
 	var err error
@@ -188,12 +275,12 @@ func (commandLine BotropolisCommandLine) ChangePassword(callContext context.Cont
 	var environment []string = []string{"BOTROPOLIS_NEW_PASSWORD=" + newPassword}
 	var relock func(current string) error = func(current string) error {
 		var err error
-		if _, err = commandLine.runAs(callContext, current, environment, nil, false, "account", "password"); err == nil {
+		if _, err = commandLine.runAs(callContext, commandTimeout, current, environment, nil, false, "account", "password"); err == nil {
 			return nil
 		}
 		// the keys written before it failed: they open with newPassword
 		var made error
-		if _, made = commandLine.runAs(context.WithoutCancel(callContext), newPassword, environment, nil, false, "account", "password"); made == nil {
+		if _, made = commandLine.runAs(context.WithoutCancel(callContext), commandTimeout, newPassword, environment, nil, false, "account", "password"); made == nil {
 			return nil
 		}
 		return err
