@@ -439,6 +439,29 @@ as when the provider's process stops, and the provider calls it again,
 as `Removed` is safe to repeat: a contact already gone counts as
 removed. The API has no other call taking an account ID.
 
+### Reading the person's messages
+
+Botropolis task 350 (freechat's `docs/read-messages-design.md`): with
+the person's consent, a bot reads their own messages in all their 1:1
+chats and groups, with the filters of its own history, and downloads
+their files. In botkit they are three calls of the person's `Session`,
+reaching that person alone, as every `Session` call does: picked by
+CobbleStamp (2026-12-12, in task 350's 1:1 chat, *"Session methods, no
+account argument"*), over Kit calls taking an account, which would
+break account isolation.
+
+```go
+read, err := session.ReadMessages(ctx, botkit.MessageQuery{Search: "invoice", Limit: 50})
+chats, err := session.MessageChats(ctx)
+file, err := session.DownloadMessageFile(ctx, conversation, message, "")
+```
+
+Each runs `botropolis capabilities call <person> <person> messages_*`,
+its arguments on standard input, within 5 minutes, as the person may
+take 2 to answer the first read's prompt. A refusal is a
+`MessagesRefused` naming its code alone (`denied`, `offline`,
+`timed_out`, …), never the words around it.
+
 ### Event handlers by type
 
 ```go
@@ -789,6 +812,14 @@ welcome model judge it, returning what the welcome learned as
     acceptance that fails leaves the pass unsigned with the person still
     let in; with no key the pass is as before; `New` refuses a key alone,
     an ID alone or a key of the wrong size.
+
+18. Reading the person's messages (§Reading the person's messages):
+    tests show `ReadMessages`, `MessageChats` and `DownloadMessageFile`
+    calling the session's person alone, the query's filters set and no
+    others as the arguments, on standard input, never in the command
+    line; their answers decoded, each message whole too; a download
+    naming no message refused before any call; and a refusal kept as a
+    `MessagesRefused` by its code, its words in no error.
 
 ## Open
 

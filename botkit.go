@@ -153,6 +153,7 @@ type botAccount interface {
 	Send(callContext context.Context, person string, text string) error
 	Ask(callContext context.Context, person string, text string, options []string) error
 	CallCapability(callContext context.Context, person string, capability string, arguments json.RawMessage) (string, error)
+	CallMessages(callContext context.Context, person string, capability string, arguments json.RawMessage) (json.RawMessage, error)
 	Cancel(callContext context.Context, request string) error
 	Latest(callContext context.Context, person string, count int) ([]botropolis.HistoryMessage, error)
 	TracesFrom(callContext context.Context, person string, author string, count int) ([]botropolis.HistoryMessage, error)

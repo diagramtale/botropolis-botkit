@@ -4,7 +4,10 @@
 # in `arguments`, one run a line; its standard input in `input`, each
 # followed by a line `--`; and its environment in `environment`, after a
 # line `== <arguments>`.
-#   capabilities call ... <capability> ...  prints {"request":"request-<capability>"}
+#   capabilities call ... <capability> ...  prints {"request":"request-<capability>"}; a
+#                                           messages_* prints {"result":{"capability":"<capability>"}},
+#                                           or, with $STAND_IN_MESSAGES_REFUSED set, fails as the CLI
+#                                           does, `botropolis: <that code>: <words>`
 #   cancel <request>                        prints {"request":"<request>"}
 #   inbox --follow                          records its process ID in `inbox-processes`,
 #                                           prints $STAND_IN_EVENTS (a file), then waits,
@@ -81,7 +84,15 @@ case "$1" in
         if [ -e "$made" ]; then echo "this profile already has an account" >&2; exit 1; fi
         : > "$made"; echo "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ;;
     esac ;;
-  capabilities) printf '{"request":"request-%s"}\n' "$5" ;;
+  capabilities)
+    case "$5" in
+      messages_*)
+        if [ -n "$STAND_IN_MESSAGES_REFUSED" ]; then
+          echo "botropolis: $STAND_IN_MESSAGES_REFUSED: private refusal words" >&2; exit 1
+        fi
+        printf '{"result":{"capability":"%s"}}\n' "$5" ;;
+      *) printf '{"request":"request-%s"}\n' "$5" ;;
+    esac ;;
   cancel) printf '{"request":"%s"}\n' "$2" ;;
   inbox)
     if [ -n "$STAND_IN_EVENTS_AFTER" ]; then

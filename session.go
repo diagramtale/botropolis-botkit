@@ -16,8 +16,9 @@ const largestHistory int = 1000
 // Session acts for one person only: botkit makes it for one account,
 // and no call of it takes another account. Its History reads only the
 // bot's direct chat with that account; its Send, Ask and CallCapability
-// go only to that account, and its Cancel cancels only calls made on that
-// account's app.
+// go only to that account, its ReadMessages, MessageChats and
+// DownloadMessageFile read only that account's own messages, with its
+// consent, and its Cancel cancels only calls made on that account's app.
 type Session struct {
 	account string
 	data    json.RawMessage

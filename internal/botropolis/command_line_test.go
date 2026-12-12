@@ -451,3 +451,36 @@ func TestAFailedCancelIsTold(test *testing.T) {
 		test.Fatal("a failed cancel told no error")
 	}
 }
+
+// TestAMessagesCallGoesInTheDirectChatItsArgumentsOnStandardInput makes a
+// Messages call: the person named as both the conversation and the
+// account called, its arguments on standard input alone, its result
+// given back; then one refused, kept by its code alone, the words of the
+// refusal nowhere in the error.
+func TestAMessagesCallGoesInTheDirectChatItsArgumentsOnStandardInput(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "digest", "p")
+	var result json.RawMessage
+	var err error
+	if result, err = commandLine.CallMessages(context.Background(), "person-1", "messages_read", json.RawMessage(`{"search":"private search"}`)); err != nil {
+		test.Fatal(err)
+	}
+	if string(result) != `{"capability":"messages_read"}` {
+		test.Errorf("result %s", result)
+	}
+	var arguments string = recorded(test, "arguments")
+	if arguments != "capabilities call person-1 person-1 messages_read --args - --profile digest\n" {
+		test.Errorf("arguments %q", arguments)
+	}
+	if !strings.Contains(recorded(test, "input"), "private search") {
+		test.Error("the arguments did not go on standard input")
+	}
+	test.Setenv("STAND_IN_MESSAGES_REFUSED", "denied")
+	_, err = commandLine.CallMessages(context.Background(), "person-1", "messages_read", json.RawMessage(`{}`))
+	var refused MessagesRefused
+	if !errors.As(err, &refused) || refused.Code != "denied" {
+		test.Fatalf("got %v", err)
+	}
+	if strings.Contains(err.Error(), "private refusal words") {
+		test.Errorf("the refusal's words are in the error: %v", err)
+	}
+}

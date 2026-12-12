@@ -65,6 +65,13 @@ type account struct {
 	// beforeReturning, when set, is run with each call's request before
 	// CallCapability returns it, as a result coming that soon.
 	beforeReturning func(request string)
+	// messagesCalls are the Messages calls made: "<person> <capability>
+	// <arguments>".
+	messagesCalls []string
+	// messagesAnswers are what each Messages capability answers; one not
+	// set is refused messagesRefusal's code.
+	messagesAnswers map[string]json.RawMessage
+	messagesRefusal string
 	// history is what Latest gives beside the bot's sends, by person.
 	history map[string][]botropolis.HistoryMessage
 	// preaccepted are the acceptances Preaccept made, "<person> for <seconds>".
@@ -122,6 +129,20 @@ func (bot *account) Ask(_ context.Context, person string, text string, options [
 	defer bot.lock.Unlock()
 	bot.sends = append(bot.sends, sent{to: person, text: text})
 	return nil
+}
+
+// CallMessages records the call, and answers what messagesAnswers holds
+// for its capability, or refuses it.
+func (bot *account) CallMessages(_ context.Context, person string, capability string, arguments json.RawMessage) (json.RawMessage, error) {
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	bot.messagesCalls = append(bot.messagesCalls, person+" "+capability+" "+string(arguments))
+	var answer json.RawMessage
+	var found bool
+	if answer, found = bot.messagesAnswers[capability]; !found {
+		return nil, MessagesRefused{Code: bot.messagesRefusal}
+	}
+	return answer, nil
 }
 
 // CallCapability records the call; its request is named by its place
