@@ -1,9 +1,16 @@
 # internal/
 
 botkit's own packages, which a provider's code cannot import: only the
-root package, `botkit`, is botkit's API. Each imports only those above it
+root package, `botkit`, and the agent harnesses, `agent/...`, are
+botkit's API. Each imports only those above it
 in this list, as `structure_test.go` checks.
 
+- **`subprocess`**: a child process in its own process group, stopped
+  with its children: what the agent harnesses (`agent/...`) run their
+  agent's program with.
+- **`agentfake`**: stand-ins for Claude Code and OpenCode, run by a
+  test binary as the program a harness starts, for tests that run a
+  bot's code on each harness.
 - **`botropolis`**: running the `botropolis` CLI as the bot's profile,
   and the gate's commands.
 - **`limits`**: the caps in memory: people let in an hour, challenges

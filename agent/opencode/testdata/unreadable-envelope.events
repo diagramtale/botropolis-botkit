@@ -1,0 +1,4 @@
+data: {"id":"evt_envelope_1","created":1,"type":"session.execution.started","data":{"sessionID":"ses_envelope"}}
+
+data: {"id":"evt_envelope_2","created":2,"type":
+

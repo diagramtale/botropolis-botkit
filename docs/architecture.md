@@ -57,7 +57,18 @@ data cache (`providerdata`) in frame 2.
   bot's profile; following the inbox; the only part that can name any
   account.
 
-The provider's code talks only to the root package; `botropolis` is
+- **`agent`, `agent/harness` and the harnesses** (task 382,
+  [`botkit-design.md`](botkit-design.md) §Agent harnesses): for a bot
+  whose mind is an AI coding agent, the contract a bot drives a session
+  through (`agent`), the harnesses implementing it (`agent/claudecode`,
+  Claude Code's `claude -p` over stream-json; `agent/opencode`, one
+  `opencode serve` over its HTTP API), and the switch picking one by
+  name (`agent/harness`). They run the agent's program through
+  `internal/subprocess`; the root package does not use them, and devteam
+  imports them too.
+
+The provider's code talks only to the root package and, for an agent,
+to `agent` and `agent/harness`; `botropolis` is
 internal, so a provider cannot reach another account's chat
 ([`botkit-design.md`](botkit-design.md) §3. Account isolation).
 
@@ -71,5 +82,8 @@ internal, so a provider cannot reach another account's chat
   solves the challenge, signs it with what the pages gathered, and adds
   the bot on the pass (freechat's gate page step,
   [`botkit-design.md`](botkit-design.md) §The gate's page step).
+- **An AI coding agent**, for a bot that runs one: Claude Code,
+  OpenCode or Codex, as a program on the same machine, signed in with
+  its own account, which the harness starts per session.
 - **The provider's pages and server**: whatever they are; botkit sees
   only what they gathered, signed, and asks `Validate` about it.

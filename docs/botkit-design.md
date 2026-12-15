@@ -709,8 +709,13 @@ welcome model judge it, returning what the welcome learned as
 
 ### Agent harnesses
 
-*Proposed for task 382 (2026-12-15); approved with its acceptance
-criteria, 21 to 26, before it is built.*
+*Task 382: approved by the requester with its acceptance criteria, 21
+to 26 (2026-12-15, "Approve"), after asking whether devteam then
+uses botkit's contract directly, keeping no copy of its own: it does.
+The moved code follows botkit's code rules (AGENTS.md Iron Law 8 and
+§Code Quality), exported names included: decided by the requester
+(2026-12-15, "Apply all of botkit's rules"), when asked whether to
+apply them, apply only docstrings and types, or exempt `agent/`.*
 
 A bot whose brain is an AI coding agent runs it through one contract,
 the one devteam's bots already run on, so the bot's code never names
@@ -753,6 +758,11 @@ uses:
   folders) stay in devteam: a starter takes an optional `Launchers`
   resolver turning a launcher into its command and environment, which
   devteam gives from its `internal/launcher` and botkit leaves out.
+- Its names follow botkit's code rules: no initialism nor abbreviation,
+  so `SessionID` is `SessionIdentifier`, `ToolCall.ID` is
+  `ToolCall.Identifier` and a `ctx` parameter is `callContext`; every
+  variable's type is written and every file and exported item has its
+  docstring. devteam follows the renamed names when it imports them.
 
 What a session does is unchanged: `Ask` one turn at a time, naming its
 origin, with the turn's progress as it changes; `Interrupt`, `Stop`,
@@ -808,8 +818,8 @@ botkit's account isolation holds for the agent's conversation too.
 `examples/agentbot` is a bot answering each person through the harness
 its `-harness` flag names, one session per person in a folder of their
 own, locked down. devteam's switch onto botkit's packages is
-behaviour-neutral: its own tests pass unchanged but for import paths,
-and its docs point to botkit's for the contract. Letting devteam's
+behaviour-neutral: its own tests pass unchanged but for import paths
+and the renamed names, and its docs point to botkit's for the contract. Letting devteam's
 launchers run Codex is not part of this task.
 
 #### Delivered in three pull requests

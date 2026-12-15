@@ -1,0 +1,8 @@
+data: {"id":"evt_failed_1","created":1,"type":"session.execution.started","data":{"sessionID":"ses_failed_turn"}}
+
+data: {"id":"evt_failed_2","created":2,"type":"session.step.started","data":{"sessionID":"ses_failed_turn","assistantMessageID":"msg_failed_1","agent":"build","model":{"id":"test-model","providerID":"test"},"started":2}}
+
+data: {"id":"evt_failed_3","created":3,"type":"session.step.failed","data":{"sessionID":"ses_failed_turn","assistantMessageID":"msg_failed_1","error":{"type":"provider","message":"the provider failed"}}}
+
+data: {"id":"evt_failed_4","created":4,"type":"session.execution.failed","data":{"sessionID":"ses_failed_turn","error":{"type":"provider","message":"the provider failed"}}}
+

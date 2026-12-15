@@ -1,0 +1,10 @@
+data: {"id":"evt_unmatched_1","created":1,"type":"session.execution.started","data":{"sessionID":"ses_unmatched"}}
+
+data: {"id":"evt_unmatched_2","created":2,"type":"session.step.started","data":{"sessionID":"ses_unmatched","assistantMessageID":"msg_unmatched_1","agent":"build","model":{"id":"test-model","providerID":"test"},"started":2}}
+
+data: {"id":"evt_unmatched_3","created":3,"type":"session.tool.failed","data":{"sessionID":"ses_unmatched","assistantMessageID":"msg_unmatched_1","id":"call_never_called","error":{"type":"tool","message":"no such file"},"executed":false}}
+
+data: {"id":"evt_unmatched_4","created":4,"type":"session.text.ended","data":{"sessionID":"ses_unmatched","assistantMessageID":"msg_unmatched_1","ordinal":0,"text":"the file was missing"}}
+
+data: {"id":"evt_unmatched_5","created":5,"type":"session.execution.succeeded","data":{"sessionID":"ses_unmatched"}}
+
