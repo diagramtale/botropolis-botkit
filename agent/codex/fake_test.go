@@ -47,12 +47,14 @@ type fakeAppServer struct {
 	turnLines []string
 	// holdTurns keeps a turn running until the test ends it.
 	holdTurns bool
-	turns     int
-	current   string
-	thread    string
-	output    *io.PipeWriter
-	exited    chan struct{}
-	stopOnce  sync.Once
+	// beforeTurnAnswer are lines sent before turn/start is answered.
+	beforeTurnAnswer []string
+	turns            int
+	current          string
+	thread           string
+	output           *io.PipeWriter
+	exited           chan struct{}
+	stopOnce         sync.Once
 	// failStart makes thread/start fail.
 	failStart bool
 }
@@ -204,7 +206,12 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		fake.current = fmt.Sprintf("turn_%d", fake.turns)
 		var turn string = fake.current
 		var held bool = fake.holdTurns
+		var early []string = fake.beforeTurnAnswer
 		fake.mutex.Unlock()
+		var line string
+		for _, line = range early {
+			fake.send(line)
+		}
 		result = map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress", "items": []any{}}}
 		if !held {
 			after = fake.playTurn
@@ -229,6 +236,12 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 			{"name": "figma", "authStatus": "notLoggedIn", "runtimeStatus": "authenticationRequired", "tools": map[string]any{}},
 			{"name": "broken", "authStatus": "unsupported", "runtimeStatus": "failed", "tools": map[string]any{}, "toolsError": "exited"},
 		}, "nextCursor": nil}
+	case "config/read":
+		result = map[string]any{"config": map[string]any{"mcp_servers": map[string]any{
+			"botropolis": map[string]any{"command": "/opt/bot/tools"},
+			"github":     map[string]any{"url": "https://example.com/mcp"},
+			"machine":    map[string]any{"command": "/usr/local/bin/machine-server"},
+		}}}
 	case "mcpServer/oauth/login":
 		result = map[string]any{"authorizationUrl": "https://auth.example/authorize?state=fake"}
 	}

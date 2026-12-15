@@ -141,18 +141,15 @@ func launchProcess(command *exec.Cmd) (launchedServer, error) {
 }
 
 // arguments are app-server's arguments for request: its configuration
-// overrides. A locked-down or StrictMCP session drops every MCP server of
-// the machine's own configuration first; every session gets the tool
-// server; a Lean or StrictMCP one, not locked down, gets MCPServers too. A
-// locked-down session also turns off Codex's apps, web search and
-// browser and computer use.
+// overrides. Every session gets the tool server; a Lean or StrictMCP one,
+// not locked down, gets MCPServers too. A locked-down session also turns
+// off Codex's apps, web search and browser and computer use. The MCP
+// servers of Codex's own configuration are turned off for the thread
+// instead (session.go, foreignServers), as an override cannot remove them.
 func arguments(request agent.SessionRequest) []string {
 	var collected []string = []string{"app-server"}
 	var override func(key string, value any) = func(key string, value any) {
 		collected = append(collected, "-c", key+"="+tomlValue(value))
-	}
-	if request.LockedDown || request.StrictMCP {
-		override("mcp_servers", map[string]any{})
 	}
 	if request.LockedDown {
 		override("features.apps", false)

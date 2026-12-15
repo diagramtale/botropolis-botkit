@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -390,7 +391,7 @@ func TestALockedDownSessionIsReadOnlyWithOnlyItsToolServer(test *testing.T) {
 	var arguments []string = fake.launchedArguments()
 	var joined string = strings.Join(arguments, " ")
 	var wanted string
-	for _, wanted = range []string{`-c mcp_servers={}`, `-c features.apps=false`, `-c web_search="disabled"`,
+	for _, wanted = range []string{`-c features.apps=false`, `-c web_search="disabled"`,
 		`-c mcp_servers.botropolis.command="/opt/bot/tools"`} {
 		if !strings.Contains(joined, wanted) {
 			test.Errorf("the locked-down app-server ran with %q, missing %s", arguments, wanted)
@@ -399,12 +400,47 @@ func TestALockedDownSessionIsReadOnlyWithOnlyItsToolServer(test *testing.T) {
 	if strings.Contains(joined, "github") {
 		test.Errorf("a locked-down session loaded a further MCP server: %q", arguments)
 	}
-	if slices.Index(arguments, "mcp_servers={}") > slices.Index(arguments, `mcp_servers.botropolis.command="/opt/bot/tools"`) {
-		test.Error("the machine's MCP servers are dropped after the tool server is added")
-	}
 	var started []map[string]any = fake.requests("thread/start")
 	if len(started) != 1 || started[0]["sandbox"] != "read-only" || started[0]["approvalPolicy"] != "never" {
-		test.Errorf("thread/start was sent %v", started)
+		test.Fatalf("thread/start was sent %v", started)
+	}
+	var configuration map[string]any
+	configuration, _ = started[0]["config"].(map[string]any)
+	var turnedOff map[string]any = map[string]any{"mcp_servers.github.enabled": false, "mcp_servers.machine.enabled": false}
+	if !reflect.DeepEqual(configuration, turnedOff) {
+		test.Errorf("the thread's configuration is %v, want %v", configuration, turnedOff)
+	}
+}
+
+// TestAStrictMCPSessionTurnsOffTheMachinesServers starts a StrictMCP
+// session and checks its thread turns off the servers Codex's own
+// configuration gives, keeping the tool server and its further one.
+func TestAStrictMCPSessionTurnsOffTheMachinesServers(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var request agent.SessionRequest = botRequest(test.TempDir())
+	request.StrictMCP = true
+	request.MCPServers = map[string]map[string]any{"github": {"url": "https://example.com/mcp"}}
+	startOn(test, fake, request)
+	var started []map[string]any = fake.requests("thread/start")
+	if len(started) != 1 {
+		test.Fatalf("thread/start was sent %v", started)
+	}
+	var configuration map[string]any
+	configuration, _ = started[0]["config"].(map[string]any)
+	var turnedOff map[string]any = map[string]any{"mcp_servers.machine.enabled": false}
+	if !reflect.DeepEqual(configuration, turnedOff) {
+		test.Errorf("the thread's configuration is %v, want %v", configuration, turnedOff)
+	}
+}
+
+// TestASessionNeitherLockedDownNorStrictKeepsTheMachinesServers checks
+// an ordinary session reads no configuration and turns nothing off.
+func TestASessionNeitherLockedDownNorStrictKeepsTheMachinesServers(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	startOn(test, fake, botRequest(test.TempDir()))
+	var started []map[string]any = fake.requests("thread/start")
+	if len(started) != 1 || started[0]["config"] != nil || len(fake.requests("config/read")) != 0 {
+		test.Errorf("an ordinary session's thread/start was sent %v", started)
 	}
 }
 
@@ -499,5 +535,40 @@ func TestAnUnaskedTurnGoesToOnUnaskedTurn(test *testing.T) {
 	}
 	if turn.Text != "OK" || len(turn.Steps) != 3 || !slices.Equal(running, []bool{true, false}) {
 		test.Errorf("the unasked turn is %+v, told running %v", turn, running)
+	}
+}
+
+// TestATurnSeenBeforeTurnStartAnswersIsNotTheAskedOne plays a whole turn
+// the agent runs by itself before turn/start answers, and checks it goes
+// to OnUnaskedTurn while the Ask gets the turn whose id turn/start gave.
+func TestATurnSeenBeforeTurnStartAnswersIsNotTheAskedOne(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var request agent.SessionRequest = botRequest(test.TempDir())
+	var told chan agent.Turn = make(chan agent.Turn, 1)
+	request.OnUnaskedTurn = func(origin string, turn agent.Turn) { told <- turn }
+	var line string
+	for _, line = range strings.Split(strings.TrimSpace(string(readTestdata(test, "command-turn.jsonl"))), "\n") {
+		line = strings.ReplaceAll(line, recordedThread, "thr_new")
+		line = strings.ReplaceAll(line, recordedTurn, "turn_other")
+		fake.beforeTurnAnswer = append(fake.beforeTurnAnswer, strings.ReplaceAll(line, `"text": "OK"`, `"text": "OTHER"`))
+	}
+	var session agent.Session = startOn(test, fake, request)
+	var turn agent.Turn
+	var err error
+	turn, err = session.Ask("person", "Run echo hi", nil)
+	if err != nil {
+		test.Fatalf("Ask: %v", err)
+	}
+	if turn.Text != "OK" {
+		test.Errorf("the asked turn is %+v, want the one turn/start named", turn)
+	}
+	var unasked agent.Turn
+	select {
+	case unasked = <-told:
+	case <-time.After(5 * time.Second):
+		test.Fatal("the turn the agent ran by itself was never told")
+	}
+	if unasked.Text != "OTHER" {
+		test.Errorf("the unasked turn is %+v", unasked)
 	}
 }

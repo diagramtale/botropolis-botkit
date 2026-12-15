@@ -29,11 +29,15 @@ sign-in.
   told) are `-c mcp_servers.<name>…` overrides. The tool server gets
   the request's `Environment` by its variables' names (`env_vars`),
   never their values on the command line.
-- A `LockedDown` session runs in the `read-only` sandbox, with the
-  machine's own MCP servers dropped (`mcp_servers={}`, before the tool
-  server is added), Codex's apps, browser use, computer use and image
-  generation turned off, and web search disabled. A `StrictMCP` one
-  drops the machine's MCP servers too. Otherwise the sandbox is
+- A `LockedDown` session runs in the `read-only` sandbox, with Codex's
+  apps, browser use, computer use and image generation turned off, and
+  web search disabled. It and a `StrictMCP` one turn off the MCP servers
+  Codex's own configuration gives (its `config.toml`'s and the
+  project's, read with `config/read`): each is
+  `mcp_servers.<name>.enabled = false` in the thread's configuration,
+  so it never starts and is listed as `disabled`. A `-c mcp_servers={}`
+  would not do it: Codex merges it with `config.toml` and removes no
+  server. Otherwise the sandbox is
   `workspace-write`. `Lean` and `BashGuard` have no Codex counterpart
   and are ignored.
 - Every approval the server asks for is declined, and every question to

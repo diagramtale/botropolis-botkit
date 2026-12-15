@@ -52,7 +52,8 @@ type SessionRequest struct {
 	// profile's servers (BotDevTeam's docs/session-mcp-config-design.md). Lean or not
 	// makes no difference; LockedDown, when set, wins, and a Codex launcher
 	// run by the Claude Code harness takes no such flag; the Codex harness
-	// drops the machine's own MCP servers.
+	// turns off, for the session's thread, the MCP servers Codex's own
+	// configuration gives.
 	StrictMCP bool
 	// MCPServers are further MCP servers a Lean or StrictMCP session loads,
 	// by name, each its Claude Code configuration as config.toml's

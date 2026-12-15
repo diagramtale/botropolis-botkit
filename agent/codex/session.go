@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +91,8 @@ type threadParameters struct {
 	Model                 string `json:"model,omitempty"`
 	ApprovalPolicy        string `json:"approvalPolicy"`
 	Sandbox               string `json:"sandbox"`
+	// Configuration overrides Codex's configuration for the thread.
+	Configuration map[string]any `json:"config,omitempty"`
 }
 
 // threadAnswer is thread/start's and thread/resume's answer.
@@ -118,6 +121,20 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 		Model:                 request.Model,
 		ApprovalPolicy:        "never",
 		Sandbox:               sandboxOf(request),
+	}
+	if request.LockedDown || request.StrictMCP {
+		var foreign []string
+		foreign, err = session.foreignServers(callContext, request)
+		if err != nil {
+			return err
+		}
+		if len(foreign) > 0 {
+			parameters.Configuration = map[string]any{}
+			var name string
+			for _, name = range foreign {
+				parameters.Configuration["mcp_servers."+name+".enabled"] = false
+			}
+		}
 	}
 	var method string = "thread/start"
 	if request.Continue {
@@ -148,6 +165,36 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	session.status.SessionIdentifier = session.thread
 	session.mutex.Unlock()
 	return nil
+}
+
+// foreignServers are the MCP servers Codex's own configuration gives the
+// request's folder, its config.toml's and its project's, that are not the
+// request's own: the tool server, and MCPServers for a session not locked
+// down. A locked-down or StrictMCP session turns them off for its thread,
+// as `-c mcp_servers={}` merges with config.toml and removes none.
+func (session *CodexSession) foreignServers(callContext context.Context, request agent.SessionRequest) ([]string, error) {
+	var answer struct {
+		Configuration struct {
+			Servers map[string]json.RawMessage `json:"mcp_servers"`
+		} `json:"config"`
+	}
+	var err error = session.link.call(callContext, "config/read", map[string]any{"cwd": request.WorkingFolder}, &answer)
+	if err != nil {
+		return nil, err
+	}
+	var foreign []string
+	var name string
+	for name = range answer.Configuration.Servers {
+		var own bool = request.ToolServer != nil && name == request.ToolServer.Name
+		if !request.LockedDown && request.MCPServers[name] != nil {
+			own = true
+		}
+		if !own {
+			foreign = append(foreign, name)
+		}
+	}
+	sort.Strings(foreign)
+	return foreign, nil
 }
 
 // sandboxOf is the sandbox a request's session runs in: read-only when
@@ -220,8 +267,15 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 		return agent.Turn{}, session.endedError(err)
 	}
 	session.mutex.Lock()
-	if asked.identifier == "" {
-		asked.identifier = answer.Turn.Identifier
+	asked.identifier = answer.Turn.Identifier
+	var early *runningTurn = session.others[asked.identifier]
+	if early != nil {
+		early.origin = origin
+		early.progress = progress
+		early.ended = asked.ended
+		delete(session.others, asked.identifier)
+		session.asked = early
+		asked = early
 	}
 	session.mutex.Unlock()
 	var turn agent.Turn
@@ -387,11 +441,12 @@ func (session *CodexSession) notified(method string, parameters json.RawMessage)
 	}
 }
 
-// turnFor is the turn identifier names: the asked one, one already seen,
-// or a new one the agent runs by itself. Called with the mutex held.
+// turnFor is the turn identifier names: the asked one once turn/start has
+// answered its identifier, one already seen, or a new one the agent runs
+// by itself; Ask takes over one seen before turn/start answered. Called
+// with the mutex held.
 func (session *CodexSession) turnFor(identifier string) (*runningTurn, bool) {
-	if session.asked != nil && (session.asked.identifier == identifier || session.asked.identifier == "") {
-		session.asked.identifier = identifier
+	if session.asked != nil && session.asked.identifier != "" && session.asked.identifier == identifier {
 		return session.asked, false
 	}
 	var other *runningTurn = session.others[identifier]
