@@ -202,6 +202,22 @@ All by the requester, 2026-12-03, unless dated otherwise.
   `837482214ab1`; *"read the old records too"* is the requester's own
   answer before it, message `7008eda131b5`.
 
+- **Agent harnesses: Claude Code, OpenCode and Codex behind one
+  contract (task 382, 2026-12-15).** The requester's ask: *"run bots on
+  OpenCode or Codex, easy to switch"*; in their words, *"we don't change
+  any current behaviours but simply make alternative implementations of
+  the agent contract with opencode and codex as we did for claude"*. On
+  where the contract lives: *"the best is to unify agent harness
+  contract so that we use the same agent harness contract everywhere.
+  However, unification would only work if the agent harness contract
+  makes sense for both botkit and devteam"*. Shown that devteam's
+  contract (`internal/agent`) fits a bot as it is, but for its usage
+  read and its LockedDown, Lean and BashGuard options, the requester
+  picked *"Yes, unify as proposed"*: botkit holds the one contract and
+  the three harnesses as public packages, Claude Code and OpenCode moved
+  from devteam unchanged, Codex new, and devteam then imports them and
+  deletes its own copies. §Agent harnesses is the design.
+
 ## Approved design
 
 Its flow is drawn at
@@ -691,6 +707,132 @@ the pages hand the app the conversation, and its `Validate` has its
 welcome model judge it, returning what the welcome learned as
 `data`; its `Admitted` greets the person with it.
 
+### Agent harnesses
+
+*Task 382: approved by the requester with its acceptance criteria, 21
+to 26 (2026-12-15, "Approve"), after asking whether devteam then
+uses botkit's contract directly, keeping no copy of its own: it does.
+The moved code follows botkit's code rules (AGENTS.md Iron Law 8 and
+§Code Quality), exported names included: decided by the requester
+(2026-12-15, "Apply all of botkit's rules"), when asked whether to
+apply them, apply only docstrings and types, or exempt `agent/`.*
+
+A bot whose brain is an AI coding agent runs it through one contract,
+the one devteam's bots already run on, so the bot's code never names
+the agent: Claude Code, OpenCode or Codex is picked by a name in the
+bot's configuration. botkit holds the contract and the three
+harnesses; devteam imports them in place of its own
+(`internal/agent`, `internal/claude`, `internal/opencode`).
+
+#### The packages
+
+| Package | Holds |
+|---------|-------|
+| `agent` | the contract, moved from devteam's `internal/agent`: `Starter`, `Session`, `SessionRequest`, `Turn`, `Step`, `Status`, and the optional `Steerer`, `Compactor`, `MCPSignIn`, `UsageReader` and `ConversationChecker`; the standard library only |
+| `agent/claudecode` | Claude Code, moved from devteam's `internal/claude`: `claude -p` on stream-json, one process per session |
+| `agent/opencode` | OpenCode, moved from devteam's `internal/opencode`: one `opencode serve` per session over its HTTP API, and installing a pinned OpenCode where none is found |
+| `agent/codex` | Codex, new: one `codex app-server` per session over its JSON-RPC on standard input and output |
+| `agent/harness` | the switch: `harness.New(name, options)` gives the `agent.Starter` of `claude-code`, `opencode` or `codex`, and refuses any other name |
+
+#### The contract
+
+It is devteam's, with three changes, so it holds nothing only devteam
+uses:
+
+- `Usage` (the Allowance widget's read) and `HasConversation` leave
+  `Session` for the optional interfaces `UsageReader` and
+  `ConversationChecker`, as `Steerer` and `Compactor` already are. A
+  caller asks a session for them by type assertion.
+- `SessionRequest`'s `LockedDown`, `Lean`, `StrictMCP`, `MCPServers`
+  and `BashGuard` stay as options. A harness that has no such thing
+  ignores it, as a Codex launcher does today, and says so in its
+  package's docs. `LockedDown`, no built-in tools and no tool server
+  but the request's, is kept by all three, as it is what a bot open to
+  the public runs with: Claude Code by `--tools ""` and
+  `--strict-mcp-config`; OpenCode by its permissions, all denied but
+  the tool server's; Codex by a read-only sandbox, approval never
+  asked, and no MCP server but the request's.
+- `Launcher` is *the program that starts the agent, by name or path;
+  empty runs the harness's own (`claude`, `opencode`, `codex`)*.
+  devteam's profile launchers (kept launchers, their environment and
+  folders) stay in devteam: a starter takes an optional `Launchers`
+  resolver turning a launcher into its command and environment, which
+  devteam gives from its `internal/launcher` and botkit leaves out.
+- Its names follow botkit's code rules: no initialism nor abbreviation,
+  so `SessionID` is `SessionIdentifier`, `ToolCall.ID` is
+  `ToolCall.Identifier` and a `ctx` parameter is `callContext`; every
+  variable's type is written and every file and exported item has its
+  docstring. devteam follows the renamed names when it imports them.
+
+What a session does is unchanged: `Ask` one turn at a time, naming its
+origin, with the turn's progress as it changes; `Interrupt`, `Stop`,
+`SwitchModel`, `Status`; `Continue` taking up the newest conversation
+of the working folder; turns the agent runs by itself to
+`OnUnaskedTurn`.
+
+#### Codex
+
+`codex app-server` runs in the session's working folder with the
+request's environment, the tool server and `MCPServers` given as
+`-c mcp_servers.<name>…` overrides. The session sends `initialize`,
+then `thread/start` (or, on `Continue`, `thread/resume` of the folder's
+newest thread from `thread/list`), with the instructions as the
+thread's developer instructions and the model when one is named. Each
+`Ask` is a `turn/start`; the turn's `item/started` and
+`item/completed` notifications become its `Steps` (agent messages as
+text, MCP and command calls as tool calls, failed calls as tool
+failures), and `turn/completed` ends it with the last agent message as
+its `Text`. `Interrupt` is `turn/interrupt`, `Steer` is `turn/steer`,
+`Compact` is `thread/compact/start`, `SwitchModel` applies to the next
+`turn/start`, `Status` reads `thread/tokenUsage/updated`, `Usage` is
+`account/rateLimits/read`, and the MCP sign-in is
+`mcpServerStatus/list` and `mcpServer/oauth/login`. An approval the
+server asks for is refused, as a bot has no one to ask. A model is in
+Codex's own naming, as `model/list` gives it; `Effort` is the turn's reasoning
+effort. Codex signs in with its own `codex login`, in `CODEX_HOME`,
+which a bot sets through `Environment`.
+
+#### Switching, as a provider writes it
+
+```go
+var starter agent.Starter
+starter, err = harness.New(configuration.Harness, harness.Options{}) // "claude-code", "opencode" or "codex"
+var session agent.Session
+session, err = starter.Start(agent.SessionRequest{
+    WorkingFolder: personFolder,        // one per person: their conversation is theirs alone
+    Instructions:  "You are …",
+    Model:         configuration.Model, // in the harness's own naming
+    LockedDown:    true,
+    ToolServer:    myTools,             // optional: the bot's own MCP server
+})
+var turn agent.Turn
+turn, err = session.Ask(person, message.Text, nil)
+```
+
+Changing `Harness` (and the model's name) in the bot's configuration is
+the whole switch. A person's session lives in a folder of their own, so
+botkit's account isolation holds for the agent's conversation too.
+
+#### The example and devteam
+
+`examples/agentbot` is a bot answering each person through the harness
+its `-harness` flag names, one session per person in a folder of their
+own, locked down. devteam's switch onto botkit's packages is
+behaviour-neutral: its own tests pass unchanged but for import paths
+and the renamed names, and its docs point to botkit's for the contract. Letting devteam's
+launchers run Codex is not part of this task.
+
+#### Delivered in three pull requests
+
+1. botkit, `devteam/botropolis-382`: this design, `agent`,
+   `agent/claudecode`, `agent/opencode`, `agent/harness` (Codex refused
+   as not yet built), the example, with the tests moved from devteam.
+2. botkit, `devteam/botropolis-382-pr2`: `agent/codex`, and the switch
+   taking `codex`.
+3. BotDevTeam, `devteam/botropolis-382-pr3`: devteam imports botkit's
+   packages and deletes `internal/agent`, `internal/claude` and
+   `internal/opencode`.
+
 ## Acceptance criteria
 
 1. botkit is a Go module at `github.com/diagramtale/botropolis-botkit`
@@ -895,6 +1037,40 @@ welcome model judge it, returning what the welcome learned as
     a contact card) as the capability takes it, a file by its full path, a send's hash
     decoded; a call missing what it needs refused before any call; and a
     refusal kept as a `MessagesRefused` by its code.
+
+21. The agent contract (§Agent harnesses): `agent` imports the standard
+    library only, asserted by a test; it holds devteam's contract with
+    `Usage` and `HasConversation` moved to the optional `UsageReader`
+    and `ConversationChecker`; every exported item has a docstring.
+
+22. Claude Code and OpenCode: `agent/claudecode` and `agent/opencode`
+    pass the tests they had in devteam, moved with them, against their
+    fakes; a test shows a starter given no `Launchers` running the
+    harness's own program, and one given a resolver running the command
+    and environment it answers.
+
+23. Codex: tests against a fake `codex app-server` show a session
+    starting a thread with the instructions, model and MCP servers,
+    resuming the folder's newest thread on `Continue`; an `Ask` giving
+    the turn's steps in order and its final text, a failed turn as
+    failed; `Interrupt`, `Steer`, `Compact`, `SwitchModel`, `Status`,
+    `Usage` and the MCP sign-in each sending its request; an approval
+    refused; a `LockedDown` session read-only with no MCP server but
+    the request's; and `Stop` ending the process. A live test, run by
+    hand with Codex signed in, asks a real session one question.
+
+24. Switching: a test runs the same bot code on each harness's starter
+    from `harness.New`, against their fakes, with the same answer; an
+    unknown name is refused; no code outside `agent/harness` names a
+    harness.
+
+25. The example: `examples/agentbot` builds, and its test shows two
+    people each answered from a session in a folder of their own.
+
+26. devteam on botkit: BotDevTeam imports `agent`, `agent/claudecode`
+    and `agent/opencode` from botkit, holds no `internal/agent`,
+    `internal/claude` or `internal/opencode`, and its tests pass; its
+    docs name botkit's packages for the contract.
 
 ## Open
 

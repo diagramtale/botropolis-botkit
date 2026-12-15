@@ -67,6 +67,24 @@ capability bundles' commands as tools a bot hands its model
 definitions). [`examples/echo`](examples/echo/main.go) is a
 whole bot.
 
+A bot whose mind is an AI coding agent starts its sessions through
+`agent/harness`, naming Claude Code, OpenCode or Codex by a name in its
+configuration, and drives them through the `agent` contract, so
+switching agents changes its configuration, not its code
+([`docs/botkit-design.md`](docs/botkit-design.md) §Agent harnesses):
+
+```go
+var starter agent.Starter
+starter, err = harness.New(configuration.Harness, harness.Options{}) // "claude-code" or "opencode"
+var session agent.Session
+session, err = starter.Start(agent.SessionRequest{WorkingFolder: personFolder, Instructions: "You are …", LockedDown: true})
+var turn agent.Turn
+turn, err = session.Ask(person, text, nil)
+```
+
+[`examples/agentbot`](examples/agentbot/main.go) is such a bot, one
+session per person in a folder of their own.
+
 botkit needs a `botropolis` CLI whose `gate challenge` takes `--pages`
 and whose `gate check` prints what the pages gathered (freechat's
 `docs/human-gate-design.md` §8, The provider's pages).

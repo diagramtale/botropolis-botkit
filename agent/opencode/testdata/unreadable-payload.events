@@ -1,0 +1,4 @@
+data: {"id":"evt_payload_1","created":1,"type":"session.execution.started","data":{"sessionID":"ses_payload"}}
+
+data: {"id":"evt_payload_2","created":2,"type":"session.tool.called","data":{"sessionID":"ses_payload","assistantMessageID":"msg_payload_1","id":42,"name":"shell","input":{"command":"true"}}}
+
