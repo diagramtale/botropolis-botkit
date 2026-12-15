@@ -505,7 +505,7 @@ func (launchers fakeLaunchers) Provider(launcher string) string { return agent.P
 
 // TestALauncherRunsAsLaunchersResolveIt: a starter given Launchers runs
 // the command and environment they answer for the request's launcher, but
-// for OpenCode's own variables; one given none runs the launcher itself,
+// for OpenCode's own variables; a starter given none runs the launcher itself,
 // and OpenCode's own program for a request naming none.
 func TestALauncherRunsAsLaunchersResolveIt(test *testing.T) {
 	var request agent.SessionRequest = deliveryBotRequest(test.TempDir())
@@ -534,12 +534,13 @@ func TestALauncherRunsAsLaunchersResolveIt(test *testing.T) {
 	for launcher, want = range map[string]string{"opencode-work": "opencode-work", "": "opencode"} {
 		request = deliveryBotRequest(test.TempDir())
 		request.Launcher = launcher
-		fake = newFakeOpenCode(test, "ses_test")
-		server, err = startServer(test.TempDir(), request, agent.PlainLaunchers{}, fake.launch)
+		fake = newFakeOpenCode(test, "ses_test", readTestdata(test, "text-turn.events"))
+		var session agent.Session
+		session, err = OpenCodeStarter{Folder: test.TempDir(), launch: fake.launch}.Start(request)
 		if err != nil {
-			test.Fatalf("startServer: %v", err)
+			test.Fatalf("a starter with no Launchers, launcher %q: %v", launcher, err)
 		}
-		server.stop()
+		session.Stop()
 		if fake.launchedCommand().Args[0] != want {
 			test.Errorf("launcher %q ran %q, want %q", launcher, fake.launchedCommand().Args[0], want)
 		}

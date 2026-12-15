@@ -112,6 +112,9 @@ func TestCodexIsRefusedUntilItIsBuilt(test *testing.T) {
 	}
 }
 
+// modulePath is the module's import path.
+const modulePath string = "github.com/diagramtale/botropolis-botkit"
+
 // harnessPackages are the import paths of the harnesses' own packages.
 var harnessPackages []string = []string{
 	"github.com/diagramtale/botropolis-botkit/agent/claudecode",
@@ -120,14 +123,15 @@ var harnessPackages []string = []string{
 }
 
 // TestNoCodeOutsideTheSwitchImportsAHarness reads every Go file of the
-// module outside agent/ and checks none imports a harness's package.
+// module but agent/harness's and checks none imports a harness's package,
+// a harness's own files and tests aside.
 func TestNoCodeOutsideTheSwitchImportsAHarness(test *testing.T) {
 	var root string = filepath.Join("..", "..")
 	var visit fs.WalkDirFunc = func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() && (entry.Name() == "agent" || (strings.HasPrefix(entry.Name(), ".") && path != root)) {
+		if entry.IsDir() && (path == filepath.Join(root, "agent", "harness") || (strings.HasPrefix(entry.Name(), ".") && path != root)) {
 			return filepath.SkipDir
 		}
 		if entry.IsDir() || !strings.HasSuffix(path, ".go") {
@@ -142,7 +146,16 @@ func TestNoCodeOutsideTheSwitchImportsAHarness(test *testing.T) {
 		for _, imported = range file.Imports {
 			var importPath string
 			importPath, err = strconv.Unquote(imported.Path.Value)
-			if err == nil && slices.Contains(harnessPackages, importPath) {
+			if err != nil {
+				return err
+			}
+			var relative string
+			relative, err = filepath.Rel(root, filepath.Dir(path))
+			if err != nil {
+				return err
+			}
+			var ownPackage string = modulePath + "/" + filepath.ToSlash(relative)
+			if slices.Contains(harnessPackages, importPath) && !strings.HasPrefix(ownPackage+"/", importPath+"/") {
 				test.Errorf("%s imports %s: a bot names its harness only through agent/harness", path, importPath)
 			}
 		}

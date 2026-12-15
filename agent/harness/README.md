@@ -14,8 +14,9 @@ its configuration; `examples/agentbot`.
 
 **Its rules:**
 
-- It is the one package outside `agent/<harness>` that imports a
-  harness's package, as `harness_test.go` checks for the whole module.
+- It is the one package that imports a harness's package, a harness's
+  own files aside, as `harness_test.go` checks for every Go file of the
+  module, tests included.
 - `Options` may be left out whole: no `Launchers` runs each harness's
   own program, and OpenCode's configuration goes under the system's
   temporary folder.
