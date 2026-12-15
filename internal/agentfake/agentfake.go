@@ -3,7 +3,7 @@
 // the folder it runs in and the question, so a test sees which session,
 // in which folder, answered.
 
-// Package agentfake stands in for Claude Code and OpenCode in tests that
+// Package agentfake stands in for Claude Code, OpenCode and Codex in tests that
 // run a bot's code on each harness (docs/botkit-design.md §Agent
 // harnesses). A test's TestMain calls Run first: when the process was
 // started as a stand-in, by Launchers, Run plays that agent and the
@@ -33,6 +33,8 @@ const (
 	ClaudeCode string = "claude"
 	// OpenCode plays `opencode serve`.
 	OpenCode string = "opencode"
+	// Codex plays `codex app-server`.
+	Codex string = "codex"
 )
 
 // sessionIdentifier is the one conversation each stand-in holds.
@@ -41,7 +43,7 @@ const sessionIdentifier string = "ses_fake"
 // Launchers makes a harness start this process's own program as its
 // agent's, playing Agent.
 type Launchers struct {
-	// Agent is the agent the stand-in plays: ClaudeCode or OpenCode.
+	// Agent is the agent the stand-in plays: ClaudeCode, OpenCode or Codex.
 	Agent string
 }
 
@@ -75,6 +77,8 @@ func Run(arguments []string) (int, bool) {
 		return playClaudeCode(os.Stdin, os.Stdout), true
 	case OpenCode:
 		return playOpenCode(arguments), true
+	case Codex:
+		return playCodex(os.Stdin, os.Stdout), true
 	}
 	return 0, false
 }
@@ -284,4 +288,55 @@ func (server *fakeServer) broadcast(data []byte) {
 func writeJSON(writer http.ResponseWriter, body any) {
 	writer.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(writer).Encode(body)
+}
+
+// playCodex answers `codex app-server`'s JSON-RPC from input until it
+// ends: one thread, each turn answered with one agent message.
+func playCodex(input io.Reader, output io.Writer) int {
+	var encoder *json.Encoder = json.NewEncoder(output)
+	var scanner *bufio.Scanner = bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 0, 1<<16), 1<<24)
+	var turns int
+	for scanner.Scan() {
+		var request struct {
+			Identifier json.RawMessage `json:"id"`
+			Method     string          `json:"method"`
+			Parameters struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &request) != nil || request.Identifier == nil {
+			continue
+		}
+		var result any = map[string]any{}
+		switch request.Method {
+		case "thread/start", "thread/resume":
+			result = map[string]any{"thread": map[string]any{"id": sessionIdentifier}, "model": "fake"}
+		case "thread/list":
+			result = map[string]any{"data": []any{}}
+		case "turn/start":
+			turns++
+			result = map[string]any{"turn": map[string]any{"id": fmt.Sprintf("turn_%d", turns), "status": "inProgress"}}
+		}
+		var err error = encoder.Encode(map[string]any{"id": request.Identifier, "result": result})
+		if err == nil && request.Method == "turn/start" {
+			var question string
+			if len(request.Parameters.Input) > 0 {
+				question = request.Parameters.Input[0].Text
+			}
+			var turn string = fmt.Sprintf("turn_%d", turns)
+			err = encoder.Encode(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": sessionIdentifier,
+				"turnId": turn, "item": map[string]any{"type": "agentMessage", "id": "msg_" + turn, "text": Answer(workingFolder(), question)}}})
+			if err == nil {
+				err = encoder.Encode(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": sessionIdentifier,
+					"turn": map[string]any{"id": turn, "status": "completed", "items": []any{}}}})
+			}
+		}
+		if err != nil {
+			return 1
+		}
+	}
+	return 0
 }

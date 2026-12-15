@@ -8,7 +8,7 @@ in this list, as `structure_test.go` checks.
 - **`subprocess`**: a child process in its own process group, stopped
   with its children: what the agent harnesses (`agent/...`) run their
   agent's program with.
-- **`agentfake`**: stand-ins for Claude Code and OpenCode, run by a
+- **`agentfake`**: stand-ins for Claude Code, OpenCode and Codex, run by a
   test binary as the program a harness starts, for tests that run a
   bot's code on each harness.
 - **`botropolis`**: running the `botropolis` CLI as the bot's profile,

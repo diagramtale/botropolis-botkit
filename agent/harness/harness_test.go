@@ -59,7 +59,8 @@ func askOnce(starter agent.Starter, folder string, question string) (string, err
 }
 
 // agentOf is the agent a stand-in plays for the harness name.
-var agentOf map[string]string = map[string]string{harness.ClaudeCode: agentfake.ClaudeCode, harness.OpenCode: agentfake.OpenCode}
+var agentOf map[string]string = map[string]string{harness.ClaudeCode: agentfake.ClaudeCode, harness.OpenCode: agentfake.OpenCode,
+	harness.Codex: agentfake.Codex}
 
 // TestTheSameBotCodeRunsOnEveryHarnessWithTheSameAnswer runs askOnce on
 // each harness New starts, its agent played by a stand-in.
@@ -100,15 +101,6 @@ func TestAnUnknownHarnessIsRefused(test *testing.T) {
 	_, err = harness.New("", harness.Options{})
 	if !errors.Is(err, harness.ErrUnknown) {
 		test.Errorf("no name: %v, want ErrUnknown", err)
-	}
-}
-
-// TestCodexIsRefusedUntilItIsBuilt names the harness still to come.
-func TestCodexIsRefusedUntilItIsBuilt(test *testing.T) {
-	var err error
-	_, err = harness.New(harness.Codex, harness.Options{})
-	if !errors.Is(err, harness.ErrNotBuilt) {
-		test.Errorf("codex: %v, want ErrNotBuilt", err)
 	}
 }
 

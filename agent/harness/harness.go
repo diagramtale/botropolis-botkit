@@ -19,6 +19,7 @@ import (
 
 	"github.com/diagramtale/botropolis-botkit/agent"
 	"github.com/diagramtale/botropolis-botkit/agent/claudecode"
+	"github.com/diagramtale/botropolis-botkit/agent/codex"
 	"github.com/diagramtale/botropolis-botkit/agent/opencode"
 )
 
@@ -28,15 +29,12 @@ const (
 	ClaudeCode string = "claude-code"
 	// OpenCode runs OpenCode, `opencode serve` (agent/opencode).
 	OpenCode string = "opencode"
-	// Codex runs Codex, `codex app-server`: not built yet.
+	// Codex runs Codex, `codex app-server` (agent/codex).
 	Codex string = "codex"
 )
 
 // ErrUnknown is the error for a name that is no harness.
 var ErrUnknown error = errors.New("no such agent harness")
-
-// ErrNotBuilt is the error for a harness botkit names but has not built.
-var ErrNotBuilt error = errors.New("agent harness not built yet")
 
 // Options are what a harness may need beside the session's request; every
 // one may be left out.
@@ -50,13 +48,15 @@ type Options struct {
 	// temporary folder. Other harnesses write none.
 	Folder string
 	// SecretKey, when set, is the Anthropic key every Claude Code session
-	// runs on; empty, a session runs on its launcher's own sign-in.
+	// runs on; empty, a session runs on its launcher's own sign-in. Codex
+	// and OpenCode sessions run on their own sign-ins, which a bot points
+	// at through a request's Environment (CODEX_HOME, XDG_DATA_HOME).
 	SecretKey string
 }
 
 // Names are the harnesses New starts, in the order they were built.
 func Names() []string {
-	return []string{ClaudeCode, OpenCode}
+	return []string{ClaudeCode, OpenCode, Codex}
 }
 
 // New is the starter of the harness name names, configured by options.
@@ -71,7 +71,7 @@ func New(name string, options Options) (agent.Starter, error) {
 		}
 		return opencode.OpenCodeStarter{Folder: folder, Launchers: options.Launchers}, nil
 	case Codex:
-		return nil, fmt.Errorf("%q: %w", name, ErrNotBuilt)
+		return codex.CodexStarter{Launchers: options.Launchers}, nil
 	}
 	return nil, fmt.Errorf("%q, not one of %v: %w", name, Names(), ErrUnknown)
 }

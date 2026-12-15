@@ -62,7 +62,8 @@ data cache (`providerdata`) in frame 2.
   whose mind is an AI coding agent, the contract a bot drives a session
   through (`agent`), the harnesses implementing it (`agent/claudecode`,
   Claude Code's `claude -p` over stream-json; `agent/opencode`, one
-  `opencode serve` over its HTTP API), and the switch picking one by
+  `opencode serve` over its HTTP API; `agent/codex`, one `codex
+  app-server` over its JSON-RPC), and the switch picking one by
   name (`agent/harness`). They run the agent's program through
   `internal/subprocess`; the root package does not use them, and devteam
   imports them too.
