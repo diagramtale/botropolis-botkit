@@ -81,8 +81,8 @@ onboarding bot (`onboarding-bot`) is botkit's first user.
 
 The first version: the module, its API and the echo example, described
 in [`docs/botkit-design.md`](docs/botkit-design.md). Task 382 adds the
-agent harnesses (`agent/...`), Claude Code and OpenCode moved from
-devteam, Codex to come, and the agent bot example (§Agent harnesses).
+agent harnesses (`agent/...`): Claude Code and OpenCode moved from
+devteam, Codex new, and the agent bot example (§Agent harnesses).
 
 ---
 

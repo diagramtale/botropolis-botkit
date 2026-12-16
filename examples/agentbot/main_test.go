@@ -26,7 +26,8 @@ func TestMain(suite *testing.M) {
 }
 
 // agentOf is the agent a stand-in plays for the harness name.
-var agentOf map[string]string = map[string]string{harness.ClaudeCode: agentfake.ClaudeCode, harness.OpenCode: agentfake.OpenCode}
+var agentOf map[string]string = map[string]string{harness.ClaudeCode: agentfake.ClaudeCode, harness.OpenCode: agentfake.OpenCode,
+	harness.Codex: agentfake.Codex}
 
 // TestTwoPeopleAreEachAnsweredFromAFolderOfTheirOwn asks for two people on
 // each harness and checks each answer came from that person's folder, and

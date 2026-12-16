@@ -1,0 +1,628 @@
+// One Codex session: its thread, each question a turn whose items become
+// steps, and the session's controls.
+
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/diagramtale/botropolis-botkit/agent"
+)
+
+// clientName names botkit to the app-server.
+const clientName string = "botkit"
+
+// CodexSession is one `codex app-server` and the thread it holds.
+type CodexSession struct {
+	server launchedServer
+	link   *connection
+
+	// mutex guards everything below it.
+	mutex    sync.Mutex
+	thread   string
+	model    string
+	effort   string
+	status   agent.Status
+	stopped  bool
+	stopOnce sync.Once
+	// asked is the turn an Ask waits for, nil when none does.
+	asked *runningTurn
+	// others are the turns the session runs that no Ask waits for, by id.
+	others map[string]*runningTurn
+	// reasoningTotal is the thread's reasoning tokens so far.
+	reasoningTotal int
+	// compactions are told each compaction's end.
+	compactions []chan struct{}
+	// signingIn is the MCP server a sign-in was started for, empty for none;
+	// signInEnded is told how it ended.
+	signingIn   string
+	signInEnded chan error
+
+	onUnaskedTurn  func(origin string, turn agent.Turn)
+	onTurnByItself func(running bool)
+	onWarning      func(warning string)
+}
+
+// runningTurn is one turn as its items come.
+type runningTurn struct {
+	identifier string
+	origin     string
+	turn       agent.Turn
+	// finalText is the last agent message said, the turn's answer.
+	finalText string
+	// startReasoning is the thread's reasoning tokens as the turn began.
+	startReasoning int
+	progress       agent.ProgressReport
+	ended          chan agent.Turn
+}
+
+// newSession is a session on server, not yet opened.
+func newSession(request agent.SessionRequest, server launchedServer) *CodexSession {
+	var session *CodexSession = &CodexSession{
+		server:         server,
+		model:          request.Model,
+		effort:         request.Effort,
+		others:         map[string]*runningTurn{},
+		onUnaskedTurn:  request.OnUnaskedTurn,
+		onTurnByItself: request.OnTurnByItself,
+		onWarning:      request.OnWarning,
+	}
+	session.link = newConnection(server.input, session.notified, refuseRequest)
+	var readOutput func() = func() {
+		defer server.output.Close()
+		session.link.read(server.output)
+	}
+	go readOutput()
+	return session
+}
+
+// threadParameters are thread/start's and thread/resume's shared fields.
+type threadParameters struct {
+	ThreadIdentifier      string `json:"threadId,omitempty"`
+	WorkingFolder         string `json:"cwd,omitempty"`
+	DeveloperInstructions string `json:"developerInstructions,omitempty"`
+	Model                 string `json:"model,omitempty"`
+	ApprovalPolicy        string `json:"approvalPolicy"`
+	Sandbox               string `json:"sandbox"`
+	// Configuration overrides Codex's configuration for the thread.
+	Configuration map[string]any `json:"config,omitempty"`
+}
+
+// threadAnswer is thread/start's and thread/resume's answer.
+type threadAnswer struct {
+	Thread struct {
+		Identifier string `json:"id"`
+	} `json:"thread"`
+	Model string `json:"model"`
+}
+
+// open makes the handshake, then starts the thread, or resumes the
+// folder's newest on Continue, starting one when there is none.
+func (session *CodexSession) open(callContext context.Context, request agent.SessionRequest) error {
+	var err error = session.link.call(callContext, "initialize",
+		map[string]any{"clientInfo": map[string]string{"name": clientName, "version": "1"}}, nil)
+	if err != nil {
+		return err
+	}
+	err = session.link.notify("initialized", nil)
+	if err != nil {
+		return err
+	}
+	var parameters threadParameters = threadParameters{
+		WorkingFolder:         request.WorkingFolder,
+		DeveloperInstructions: request.Instructions,
+		Model:                 request.Model,
+		ApprovalPolicy:        "never",
+		Sandbox:               sandboxOf(request),
+	}
+	if request.LockedDown || request.StrictMCP {
+		var foreign []string
+		foreign, err = session.foreignServers(callContext, request)
+		if err != nil {
+			return err
+		}
+		if len(foreign) > 0 {
+			parameters.Configuration = map[string]any{}
+			var name string
+			for _, name = range foreign {
+				parameters.Configuration["mcp_servers."+name+".enabled"] = false
+			}
+		}
+	}
+	var method string = "thread/start"
+	if request.Continue {
+		var newest string
+		newest, err = session.newestThread(callContext, request.WorkingFolder)
+		if err != nil {
+			return err
+		}
+		if newest != "" {
+			parameters.ThreadIdentifier = newest
+			method = "thread/resume"
+		}
+	}
+	var answer threadAnswer
+	err = session.link.call(callContext, method, parameters, &answer)
+	if err != nil {
+		return err
+	}
+	if answer.Thread.Identifier == "" {
+		return fmt.Errorf("codex: %s answered no thread", method)
+	}
+	session.mutex.Lock()
+	session.thread = answer.Thread.Identifier
+	if answer.Model != "" {
+		session.model = answer.Model
+	}
+	session.status.Model = session.model
+	session.status.SessionIdentifier = session.thread
+	session.mutex.Unlock()
+	return nil
+}
+
+// foreignServers are the MCP servers Codex's own configuration gives the
+// request's folder, its config.toml's and its project's, that are not the
+// request's own: the tool server, and MCPServers for a session not locked
+// down. A locked-down or StrictMCP session turns them off for its thread,
+// as `-c mcp_servers={}` merges with config.toml and removes none.
+func (session *CodexSession) foreignServers(callContext context.Context, request agent.SessionRequest) ([]string, error) {
+	var answer struct {
+		Configuration struct {
+			Servers map[string]json.RawMessage `json:"mcp_servers"`
+		} `json:"config"`
+	}
+	var err error = session.link.call(callContext, "config/read", map[string]any{"cwd": request.WorkingFolder}, &answer)
+	if err != nil {
+		return nil, err
+	}
+	var foreign []string
+	var name string
+	for name = range answer.Configuration.Servers {
+		var own bool = request.ToolServer != nil && name == request.ToolServer.Name
+		if !request.LockedDown && request.MCPServers[name] != nil {
+			own = true
+		}
+		if !own {
+			foreign = append(foreign, name)
+		}
+	}
+	sort.Strings(foreign)
+	return foreign, nil
+}
+
+// sandboxOf is the sandbox a request's session runs in: read-only when
+// locked down, the working folder writable otherwise.
+func sandboxOf(request agent.SessionRequest) string {
+	if request.LockedDown {
+		return "read-only"
+	}
+	return "workspace-write"
+}
+
+// newestThread is the newest unarchived thread of folder, empty when it
+// has none.
+func (session *CodexSession) newestThread(callContext context.Context, folder string) (string, error) {
+	var answer struct {
+		Data []struct {
+			Identifier string `json:"id"`
+		} `json:"data"`
+	}
+	var err error = session.link.call(callContext, "thread/list", map[string]any{
+		"cwd": folder, "limit": 1, "sortKey": "updated_at", "sortDirection": "desc", "archived": false,
+	}, &answer)
+	if err != nil {
+		return "", err
+	}
+	if len(answer.Data) == 0 {
+		return "", nil
+	}
+	return answer.Data[0].Identifier, nil
+}
+
+// textInput is a turn's input: one text.
+func textInput(text string) []map[string]any {
+	return []map[string]any{{"type": "text", "text": text}}
+}
+
+// Ask starts a turn with question and waits for it to end.
+func (session *CodexSession) Ask(origin string, question string, progress agent.ProgressReport) (agent.Turn, error) {
+	session.mutex.Lock()
+	if session.stopped {
+		session.mutex.Unlock()
+		return agent.Turn{}, errors.New("codex: the session is stopped")
+	}
+	var asked *runningTurn = &runningTurn{origin: origin, progress: progress, startReasoning: session.reasoningTotal,
+		ended: make(chan agent.Turn, 1)}
+	session.asked = asked
+	var parameters map[string]any = map[string]any{"threadId": session.thread, "input": textInput(question)}
+	if session.model != "" {
+		parameters["model"] = session.model
+	}
+	if session.effort != "" {
+		parameters["effort"] = session.effort
+	}
+	session.mutex.Unlock()
+	var forget func() = func() {
+		session.mutex.Lock()
+		if session.asked != nil && session.asked.ended == asked.ended {
+			session.asked = nil
+		}
+		session.mutex.Unlock()
+	}
+	defer forget()
+	var started func(result json.RawMessage) = func(result json.RawMessage) {
+		session.turnAnswered(asked, result)
+	}
+	var err error = session.link.callThen(context.Background(), "turn/start", parameters, nil, started)
+	if err != nil {
+		return agent.Turn{}, session.endedError(err)
+	}
+	var turn agent.Turn
+	select {
+	case turn = <-asked.ended:
+		return turn, nil
+	case <-session.link.done:
+		return agent.Turn{}, session.endedError(errConnectionClosed)
+	}
+}
+
+// turnAnswered binds the asked turn to the identifier turn/start's
+// result gives, on the reading goroutine so before the turn's
+// notifications that follow. A turn already seen under that identifier,
+// its turn/started read first, becomes the asked one, and OnTurnByItself
+// is told it is no longer running by itself.
+func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMessage) {
+	var answer struct {
+		Turn struct {
+			Identifier string `json:"id"`
+		} `json:"turn"`
+	}
+	_ = json.Unmarshal(result, &answer)
+	session.mutex.Lock()
+	asked.identifier = answer.Turn.Identifier
+	var early *runningTurn = session.others[asked.identifier]
+	var told func(running bool)
+	if early != nil && session.asked == asked {
+		early.origin = asked.origin
+		early.progress = asked.progress
+		early.ended = asked.ended
+		delete(session.others, asked.identifier)
+		session.asked = early
+		told = session.onTurnByItself
+	}
+	session.mutex.Unlock()
+	if told != nil {
+		told(false)
+	}
+}
+
+// endedError is err, with how the server failed when it has ended.
+func (session *CodexSession) endedError(err error) error {
+	select {
+	case <-session.server.process.Exited():
+		var ended error = session.server.process.Wait()
+		if ended != nil {
+			return fmt.Errorf("codex: the app-server ended: %w", ended)
+		}
+		return errors.New("codex: the app-server ended")
+	default:
+		return err
+	}
+}
+
+// Steer adds question to the running turn, under identifier; with no turn
+// running it is refused.
+func (session *CodexSession) Steer(origin string, identifier string, question string) error {
+	session.mutex.Lock()
+	var running *runningTurn = session.asked
+	var thread string = session.thread
+	session.mutex.Unlock()
+	if running == nil || running.identifier == "" {
+		return errors.New("codex: no turn is running to steer into")
+	}
+	var err error = session.link.call(context.Background(), "turn/steer", map[string]any{
+		"threadId": thread, "expectedTurnId": running.identifier, "input": textInput(question),
+		"clientUserMessageId": identifier,
+	}, nil)
+	if err != nil {
+		return err
+	}
+	session.mutex.Lock()
+	running.turn.Steered = append(running.turn.Steered, identifier)
+	session.mutex.Unlock()
+	return nil
+}
+
+// Interrupt stops the running turn; the waiting Ask returns it failed.
+func (session *CodexSession) Interrupt(callContext context.Context) error {
+	session.mutex.Lock()
+	var running *runningTurn = session.asked
+	var thread string = session.thread
+	session.mutex.Unlock()
+	if running == nil || running.identifier == "" {
+		return nil
+	}
+	return session.link.call(callContext, "turn/interrupt", map[string]any{"threadId": thread, "turnId": running.identifier}, nil)
+}
+
+// SwitchModel runs the turns that follow on model, in Codex's naming.
+func (session *CodexSession) SwitchModel(callContext context.Context, model string) (string, error) {
+	session.mutex.Lock()
+	defer session.mutex.Unlock()
+	session.model = model
+	session.status.Model = model
+	return model, nil
+}
+
+// Compact compacts the thread through thread/compact/start and waits for
+// the compaction to end; Codex takes no instructions for it.
+func (session *CodexSession) Compact(callContext context.Context, instructions string) error {
+	var ended chan struct{} = make(chan struct{}, 1)
+	session.mutex.Lock()
+	session.compactions = append(session.compactions, ended)
+	var thread string = session.thread
+	session.mutex.Unlock()
+	var err error = session.link.call(callContext, "thread/compact/start", map[string]any{"threadId": thread}, nil)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-ended:
+		return nil
+	case <-session.link.done:
+		return session.endedError(errConnectionClosed)
+	case <-callContext.Done():
+		return callContext.Err()
+	}
+}
+
+// Status is the session's model and how full its context is.
+func (session *CodexSession) Status() agent.Status {
+	session.mutex.Lock()
+	defer session.mutex.Unlock()
+	return session.status
+}
+
+// Stop ends the app-server.
+func (session *CodexSession) Stop() {
+	var stop func() = func() {
+		session.mutex.Lock()
+		session.stopped = true
+		session.mutex.Unlock()
+		_ = session.server.input.Close()
+		session.server.process.Stop(stopGrace)
+	}
+	session.stopOnce.Do(stop)
+}
+
+// itemNotice is item/started's and item/completed's payload.
+type itemNotice struct {
+	ThreadIdentifier string          `json:"threadId"`
+	TurnIdentifier   string          `json:"turnId"`
+	Item             json.RawMessage `json:"item"`
+}
+
+// turnNotice is turn/started's and turn/completed's payload.
+type turnNotice struct {
+	ThreadIdentifier string `json:"threadId"`
+	Turn             struct {
+		Identifier string `json:"id"`
+		Status     string `json:"status"`
+		Error      *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	} `json:"turn"`
+}
+
+// usageNotice is thread/tokenUsage/updated's payload.
+type usageNotice struct {
+	ThreadIdentifier string `json:"threadId"`
+	TokenUsage       struct {
+		Last               tokenBreakdown `json:"last"`
+		Total              tokenBreakdown `json:"total"`
+		ModelContextWindow *int           `json:"modelContextWindow"`
+	} `json:"tokenUsage"`
+}
+
+// tokenBreakdown is one count of tokens.
+type tokenBreakdown struct {
+	InputTokens           int `json:"inputTokens"`
+	OutputTokens          int `json:"outputTokens"`
+	ReasoningOutputTokens int `json:"reasoningOutputTokens"`
+	TotalTokens           int `json:"totalTokens"`
+}
+
+// notified folds one notification into the session.
+func (session *CodexSession) notified(method string, parameters json.RawMessage) {
+	switch method {
+	case "turn/started":
+		session.turnStarted(parameters)
+	case "item/started", "item/completed":
+		session.itemNoticed(method == "item/completed", parameters)
+	case "turn/completed":
+		session.turnCompleted(parameters)
+	case "thread/tokenUsage/updated":
+		session.usageUpdated(parameters)
+	case "thread/compacted":
+		session.compacted()
+	case "mcpServer/oauthLogin/completed":
+		session.signInCompleted(parameters)
+	}
+}
+
+// turnFor is the turn identifier names: the asked one once turn/start has
+// answered its identifier, one already seen, or a new one the agent runs
+// by itself; Ask takes over one seen before turn/start answered. Called
+// with the mutex held.
+func (session *CodexSession) turnFor(identifier string) (*runningTurn, bool) {
+	if session.asked != nil && session.asked.identifier != "" && session.asked.identifier == identifier {
+		return session.asked, false
+	}
+	var other *runningTurn = session.others[identifier]
+	if other != nil {
+		return other, false
+	}
+	other = &runningTurn{identifier: identifier, startReasoning: session.reasoningTotal}
+	session.others[identifier] = other
+	return other, true
+}
+
+// turnStarted notes a turn the agent begins by itself.
+func (session *CodexSession) turnStarted(parameters json.RawMessage) {
+	var notice turnNotice
+	if json.Unmarshal(parameters, &notice) != nil {
+		return
+	}
+	session.mutex.Lock()
+	var began bool
+	_, began = session.turnFor(notice.Turn.Identifier)
+	var told func(running bool) = session.onTurnByItself
+	session.mutex.Unlock()
+	if began && told != nil {
+		told(true)
+	}
+}
+
+// itemNoticed adds an item's step to its turn.
+func (session *CodexSession) itemNoticed(completed bool, parameters json.RawMessage) {
+	var notice itemNotice
+	if json.Unmarshal(parameters, &notice) != nil {
+		return
+	}
+	var item threadItem
+	if json.Unmarshal(notice.Item, &item) != nil {
+		return
+	}
+	session.mutex.Lock()
+	var running *runningTurn
+	running, _ = session.turnFor(notice.TurnIdentifier)
+	var steps []agent.Step = stepsOf(item, completed)
+	if completed && item.Type == "agentMessage" && strings.TrimSpace(item.Text) != "" {
+		running.finalText = item.Text
+	}
+	if completed && item.Type == "contextCompaction" {
+		session.endCompactions()
+	}
+	var step agent.Step
+	for _, step = range steps {
+		step.ThinkingTokens = running.turn.ThinkingTokens
+		running.turn.Steps = append(running.turn.Steps, step)
+	}
+	var progress agent.ProgressReport = running.progress
+	var snapshot agent.Turn = snapshotOf(running.turn)
+	session.mutex.Unlock()
+	if len(steps) > 0 && progress != nil {
+		progress(snapshot)
+	}
+}
+
+// turnCompleted ends a turn: the asked one goes to its Ask, another to
+// OnUnaskedTurn.
+func (session *CodexSession) turnCompleted(parameters json.RawMessage) {
+	var notice turnNotice
+	if json.Unmarshal(parameters, &notice) != nil {
+		return
+	}
+	session.mutex.Lock()
+	var running *runningTurn
+	running, _ = session.turnFor(notice.Turn.Identifier)
+	var turn agent.Turn = snapshotOf(running.turn)
+	turn.EndedAt = time.Now()
+	switch notice.Turn.Status {
+	case "completed":
+		turn.Text = running.finalText
+	case "interrupted":
+		turn.Failed = true
+		turn.Text = "interrupted"
+	default:
+		turn.Failed = true
+		turn.Text = "the turn failed"
+		if notice.Turn.Error != nil && notice.Turn.Error.Message != "" {
+			turn.Text = notice.Turn.Error.Message
+		}
+	}
+	var askedTurn bool = running == session.asked
+	if !askedTurn {
+		delete(session.others, running.identifier)
+	}
+	var unasked func(origin string, turn agent.Turn) = session.onUnaskedTurn
+	var told func(running bool) = session.onTurnByItself
+	session.mutex.Unlock()
+	if askedTurn {
+		running.ended <- turn
+		return
+	}
+	if told != nil {
+		told(false)
+	}
+	if unasked != nil {
+		unasked(running.origin, turn)
+	}
+}
+
+// usageUpdated keeps the context's fill and the turns' reasoning.
+func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
+	var notice usageNotice
+	if json.Unmarshal(parameters, &notice) != nil {
+		return
+	}
+	session.mutex.Lock()
+	defer session.mutex.Unlock()
+	session.status.ContextTokens = notice.TokenUsage.Last.InputTokens + notice.TokenUsage.Last.OutputTokens
+	if notice.TokenUsage.ModelContextWindow != nil {
+		session.status.ContextWindow = *notice.TokenUsage.ModelContextWindow
+	}
+	session.reasoningTotal = notice.TokenUsage.Total.ReasoningOutputTokens
+	var running *runningTurn = session.asked
+	if running != nil {
+		running.turn.ThinkingTokens = session.reasoningTotal - running.startReasoning
+	}
+}
+
+// compacted ends every compaction waited for.
+func (session *CodexSession) compacted() {
+	session.mutex.Lock()
+	defer session.mutex.Unlock()
+	session.endCompactions()
+}
+
+// endCompactions tells each compaction waited for that it ended. Called
+// with the mutex held.
+func (session *CodexSession) endCompactions() {
+	var ended chan struct{}
+	for _, ended = range session.compactions {
+		ended <- struct{}{}
+	}
+	session.compactions = nil
+}
+
+// snapshotOf is a copy of turn whose lists its later steps do not change.
+func snapshotOf(turn agent.Turn) agent.Turn {
+	turn.Steps = append([]agent.Step(nil), turn.Steps...)
+	turn.Steered = append([]string(nil), turn.Steered...)
+	return turn
+}
+
+// refuseRequest answers a request the app-server makes: every approval
+// declined, every question to a person answered with nothing, as a bot has
+// no one to ask; anything else refused as not supported.
+func refuseRequest(method string, parameters json.RawMessage) (any, *rpcError) {
+	switch method {
+	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+		return map[string]any{"decision": "decline"}, nil
+	case "execCommandApproval", "applyPatchApproval":
+		return map[string]any{"decision": "denied"}, nil
+	case "mcpServer/elicitation/request":
+		return map[string]any{"action": "decline"}, nil
+	case "item/tool/requestUserInput":
+		return map[string]any{"answers": map[string]any{}}, nil
+	}
+	return nil, &rpcError{Code: -32601, Message: "botkit answers no " + method}
+}

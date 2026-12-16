@@ -787,7 +787,11 @@ its `Text`. `Interrupt` is `turn/interrupt`, `Steer` is `turn/steer`,
 `turn/start`, `Status` reads `thread/tokenUsage/updated`, `Usage` is
 `account/rateLimits/read`, and the MCP sign-in is
 `mcpServerStatus/list` and `mcpServer/oauth/login`. An approval the
-server asks for is refused, as a bot has no one to ask. A model is in
+server asks for is refused, as a bot has no one to ask. A `LockedDown`
+or `StrictMCP` session reads Codex's configuration with `config/read`
+and turns off, in its thread's configuration, each MCP server it gives
+that is not the request's (`mcp_servers.<name>.enabled = false`), as
+`-c mcp_servers={}` merges with `config.toml` and removes none. A model is in
 Codex's own naming, as `model/list` gives it; `Effort` is the turn's reasoning
 effort. Codex signs in with its own `codex login`, in `CODEX_HOME`,
 which a bot sets through `Environment`.
@@ -1057,7 +1061,10 @@ launchers run Codex is not part of this task.
     `Usage` and the MCP sign-in each sending its request; an approval
     refused; a `LockedDown` session read-only with no MCP server but
     the request's; and `Stop` ending the process. A live test, run by
-    hand with Codex signed in, asks a real session one question.
+    hand with Codex signed in, asks a real session one question, and
+    another shows a `LockedDown` session on a Codex home whose
+    `config.toml` has an MCP server of its own starting the tool
+    server alone.
 
 24. Switching: a test runs the same bot code on each harness's starter
     from `harness.New`, against their fakes, with the same answer; an

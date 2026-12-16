@@ -2,9 +2,9 @@
 
 **Holds:** the switch between agent harnesses (docs/botkit-design.md
 §Agent harnesses, Switching): `New(name, Options)` is the
-`agent.Starter` of `claude-code` (`agent/claudecode`) or `opencode`
-(`agent/opencode`); `codex` is refused with `ErrNotBuilt` until
-`agent/codex` is built, and any other name with `ErrUnknown`. `Names`
+`agent.Starter` of `claude-code` (`agent/claudecode`), `opencode`
+(`agent/opencode`) or `codex` (`agent/codex`), and refuses any other
+name with `ErrUnknown`. `Names`
 lists the harnesses it starts.
 
 **Imports:** `agent` and each harness's package.

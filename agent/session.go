@@ -51,19 +51,24 @@ type SessionRequest struct {
 	// but ToolServer and MCPServers, no claude.ai connector and none of the
 	// profile's servers (BotDevTeam's docs/session-mcp-config-design.md). Lean or not
 	// makes no difference; LockedDown, when set, wins, and a Codex launcher
-	// takes no such flag.
+	// run by the Claude Code harness takes no such flag; the Codex harness
+	// turns off, for the session's thread, the MCP servers Codex's own
+	// configuration gives.
 	StrictMCP bool
 	// MCPServers are further MCP servers a Lean or StrictMCP session loads,
 	// by name, each its Claude Code configuration as config.toml's
 	// bot_mcp_servers gives it; nil for none. A session neither Lean nor
-	// StrictMCP, a LockedDown one, or one on a Codex launcher loads none of
-	// them.
+	// StrictMCP, a LockedDown one, or one on a Codex launcher run by the
+	// Claude Code harness loads none of them.
 	MCPServers map[string]map[string]any
 	// BashGuard, when set, is the command, by absolute path and arguments,
 	// a PreToolUse hook on Bash runs before every shell command of the
 	// session, refusing those that wait on GitHub themselves or detach a
 	// process (BotDevTeam's docs/github-watches-design.md §3); nil runs none. A
-	// LockedDown session, or one on a Codex launcher, takes none.
+	// LockedDown session, one on a Codex launcher run by the Claude Code
+	// harness, or one of the Codex harness, which has no such hook, takes
+	// none; the OpenCode harness denies the commands the guard refuses by
+	// its permissions.
 	BashGuard []string
 	// OnWarning, when set, is told what starting the session could not do
 	// as asked, such as a lean session whose profile's plugins could not

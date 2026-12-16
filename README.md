@@ -75,7 +75,7 @@ switching agents changes its configuration, not its code
 
 ```go
 var starter agent.Starter
-starter, err = harness.New(configuration.Harness, harness.Options{}) // "claude-code" or "opencode"
+starter, err = harness.New(configuration.Harness, harness.Options{}) // "claude-code", "opencode" or "codex"
 var session agent.Session
 session, err = starter.Start(agent.SessionRequest{WorkingFolder: personFolder, Instructions: "You are …", LockedDown: true})
 var turn agent.Turn

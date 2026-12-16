@@ -6,7 +6,8 @@ mind, its agent harness (docs/botkit-design.md §Agent harnesses):
 optional `Steerer`, `Compactor`, `MCPSignIn`, `UsageReader` and
 `ConversationChecker`, and `Launchers`, which resolves a request's
 `Launcher` into what runs it. No agent's own code: each harness is a
-package below, `claudecode`, `opencode`, and `harness` picks one by name.
+package below, `claudecode`, `opencode`, `codex`, and `harness` picks one
+by name.
 Moved from devteam's `internal/agent`, which devteam then imports from
 here.
 
