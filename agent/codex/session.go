@@ -257,12 +257,18 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 		session.mutex.Unlock()
 	}
 	defer forget()
+	// unbound is why turn/start's result named no turn; it is written on
+	// the reading goroutine before callThen returns.
+	var unbound error
 	var started func(result json.RawMessage) = func(result json.RawMessage) {
-		session.turnAnswered(asked, result)
+		unbound = session.turnAnswered(asked, result)
 	}
 	var err error = session.link.callThen(context.Background(), "turn/start", parameters, nil, started)
 	if err != nil {
 		return agent.Turn{}, session.endedError(err)
+	}
+	if unbound != nil {
+		return agent.Turn{}, unbound
 	}
 	var turn agent.Turn
 	select {
@@ -277,14 +283,21 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 // result gives, on the reading goroutine so before the turn's
 // notifications that follow. A turn already seen under that identifier,
 // its turn/started read first, becomes the asked one, and OnTurnByItself
-// is told it is no longer running by itself.
-func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMessage) {
+// is told it is no longer running by itself. A result naming no turn is
+// an error, the asked turn left unbound.
+func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMessage) error {
 	var answer struct {
 		Turn struct {
 			Identifier string `json:"id"`
 		} `json:"turn"`
 	}
-	_ = json.Unmarshal(result, &answer)
+	var err error = json.Unmarshal(result, &answer)
+	if err != nil {
+		return fmt.Errorf("codex: reading turn/start's result: %w", err)
+	}
+	if answer.Turn.Identifier == "" {
+		return errors.New("codex: turn/start's result names no turn")
+	}
 	session.mutex.Lock()
 	asked.identifier = answer.Turn.Identifier
 	var early *runningTurn = session.others[asked.identifier]
@@ -301,6 +314,7 @@ func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMes
 	if told != nil {
 		told(false)
 	}
+	return nil
 }
 
 // endedError is err, with how the server failed when it has ended.

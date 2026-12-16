@@ -49,12 +49,15 @@ type fakeAppServer struct {
 	holdTurns bool
 	// beforeTurnAnswer are lines sent before turn/start is answered.
 	beforeTurnAnswer []string
-	turns            int
-	current          string
-	thread           string
-	output           *io.PipeWriter
-	exited           chan struct{}
-	stopOnce         sync.Once
+	// turnAnswer, when not nil, is turn/start's result in place of the
+	// turn it starts.
+	turnAnswer any
+	turns      int
+	current    string
+	thread     string
+	output     *io.PipeWriter
+	exited     chan struct{}
+	stopOnce   sync.Once
 	// failStart makes thread/start fail.
 	failStart bool
 }
@@ -207,12 +210,17 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		var turn string = fake.current
 		var held bool = fake.holdTurns
 		var early []string = fake.beforeTurnAnswer
+		var answer any = fake.turnAnswer
 		fake.mutex.Unlock()
 		var line string
 		for _, line = range early {
 			fake.send(line)
 		}
 		result = map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress", "items": []any{}}}
+		if answer != nil {
+			result = answer
+			held = true
+		}
 		if !held {
 			after = fake.playTurn
 		}
