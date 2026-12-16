@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -570,5 +571,54 @@ func TestATurnSeenBeforeTurnStartAnswersIsNotTheAskedOne(test *testing.T) {
 	}
 	if unasked.Text != "OTHER" {
 		test.Errorf("the unasked turn is %+v", unasked)
+	}
+}
+
+// TestTheAskedTurnStartedBeforeTurnStartAnswersIsTakenOver sends the
+// asked turn's turn/started before turn/start answers, and checks the Ask
+// takes that turn over: it gets the turn's text, and OnTurnByItself is
+// told true then false.
+func TestTheAskedTurnStartedBeforeTurnStartAnswersIsTakenOver(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var request agent.SessionRequest = botRequest(test.TempDir())
+	var mutex sync.Mutex
+	var running []bool
+	var toldRunning func(isRunning bool) = func(isRunning bool) {
+		mutex.Lock()
+		running = append(running, isRunning)
+		mutex.Unlock()
+	}
+	request.OnTurnByItself = toldRunning
+	request.OnUnaskedTurn = func(origin string, turn agent.Turn) { test.Errorf("the asked turn went to OnUnaskedTurn: %+v", turn) }
+	var started string = strings.Split(string(readTestdata(test, "command-turn.jsonl")), "\n")[0]
+	started = strings.ReplaceAll(started, recordedThread, "thr_new")
+	fake.beforeTurnAnswer = []string{strings.ReplaceAll(started, recordedTurn, "turn_1")}
+	var session agent.Session = startOn(test, fake, request)
+	var turn agent.Turn
+	var err error
+	turn, err = session.Ask("person", "Run echo hi", nil)
+	if err != nil {
+		test.Fatalf("Ask: %v", err)
+	}
+	mutex.Lock()
+	defer mutex.Unlock()
+	if turn.Text != "OK" || !slices.Equal(running, []bool{true, false}) {
+		test.Errorf("the asked turn is %+v, told running %v, want OK and [true false]", turn, running)
+	}
+}
+
+// TestATurnStartResultNamingNoTurnFailsTheAsk answers turn/start with a
+// result naming no turn, and checks the Ask fails rather than waiting.
+func TestATurnStartResultNamingNoTurnFailsTheAsk(test *testing.T) {
+	var answer any
+	for _, answer = range []any{map[string]any{"turn": "not a turn"}, map[string]any{"turn": map[string]any{}}} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.turnAnswer = answer
+		var session agent.Session = startOn(test, fake, botRequest(test.TempDir()))
+		var err error
+		_, err = session.Ask("person", "Run echo hi", nil)
+		if err == nil || !strings.Contains(err.Error(), "turn/start") {
+			test.Errorf("with result %v, Ask gave %v, want an error naming turn/start", answer, err)
+		}
 	}
 }
