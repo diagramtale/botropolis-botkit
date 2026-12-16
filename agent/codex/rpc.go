@@ -52,7 +52,7 @@ type connection struct {
 	// mutex guards everything below it.
 	mutex   sync.Mutex
 	next    int
-	pending map[string]chan message
+	pending map[string]pendingCall
 	closed  bool
 	// onNotification receives each notification, on the reading goroutine.
 	onNotification func(method string, parameters json.RawMessage)
@@ -63,11 +63,20 @@ type connection struct {
 	done chan struct{}
 }
 
+// pendingCall is a request sent and not yet answered.
+type pendingCall struct {
+	// answered receives the answer.
+	answered chan message
+	// onAnswered, when not nil, is given the result on the reading
+	// goroutine, before any line the server writes after it is read.
+	onAnswered func(result json.RawMessage)
+}
+
 // newConnection is a connection writing to input; read must then be run
 // on the server's output.
 func newConnection(input io.Writer, onNotification func(method string, parameters json.RawMessage),
 	onRequest func(method string, parameters json.RawMessage) (any, *rpcError)) *connection {
-	return &connection{input: input, pending: map[string]chan message{}, onNotification: onNotification,
+	return &connection{input: input, pending: map[string]pendingCall{}, onNotification: onNotification,
 		onRequest: onRequest, done: make(chan struct{})}
 }
 
@@ -91,6 +100,13 @@ func (link *connection) write(sent any) error {
 // call sends a request and waits for its answer, decoding its result
 // into answer when answer is not nil.
 func (link *connection) call(callContext context.Context, method string, parameters any, answer any) error {
+	return link.callThen(callContext, method, parameters, answer, nil)
+}
+
+// callThen is call, onAnswered given the result, when it is one, on the
+// reading goroutine: what it does comes before the notifications after it.
+func (link *connection) callThen(callContext context.Context, method string, parameters any, answer any,
+	onAnswered func(result json.RawMessage)) error {
 	link.mutex.Lock()
 	if link.closed {
 		link.mutex.Unlock()
@@ -99,7 +115,7 @@ func (link *connection) call(callContext context.Context, method string, paramet
 	link.next++
 	var identifier string = strconv.Itoa(link.next)
 	var answered chan message = make(chan message, 1)
-	link.pending[identifier] = answered
+	link.pending[identifier] = pendingCall{answered: answered, onAnswered: onAnswered}
 	link.mutex.Unlock()
 	var forget func() = func() {
 		link.mutex.Lock()
@@ -170,11 +186,15 @@ func (link *connection) read(output io.Reader) {
 			link.onNotification(received.Method, received.Parameters)
 		case received.Identifier != nil:
 			link.mutex.Lock()
-			var answered chan message = link.pending[string(*received.Identifier)]
+			var waiting pendingCall = link.pending[string(*received.Identifier)]
 			link.mutex.Unlock()
-			if answered != nil {
-				answered <- received
+			if waiting.answered == nil {
+				continue
 			}
+			if waiting.onAnswered != nil && received.Error == nil {
+				waiting.onAnswered(received.Result)
+			}
+			waiting.answered <- received
 		}
 	}
 	link.mutex.Lock()

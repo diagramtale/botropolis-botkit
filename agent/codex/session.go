@@ -251,39 +251,55 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 	session.mutex.Unlock()
 	var forget func() = func() {
 		session.mutex.Lock()
-		if session.asked == asked {
+		if session.asked != nil && session.asked.ended == asked.ended {
 			session.asked = nil
 		}
 		session.mutex.Unlock()
 	}
 	defer forget()
-	var answer struct {
-		Turn struct {
-			Identifier string `json:"id"`
-		} `json:"turn"`
+	var started func(result json.RawMessage) = func(result json.RawMessage) {
+		session.turnAnswered(asked, result)
 	}
-	var err error = session.link.call(context.Background(), "turn/start", parameters, &answer)
+	var err error = session.link.callThen(context.Background(), "turn/start", parameters, nil, started)
 	if err != nil {
 		return agent.Turn{}, session.endedError(err)
 	}
-	session.mutex.Lock()
-	asked.identifier = answer.Turn.Identifier
-	var early *runningTurn = session.others[asked.identifier]
-	if early != nil {
-		early.origin = origin
-		early.progress = progress
-		early.ended = asked.ended
-		delete(session.others, asked.identifier)
-		session.asked = early
-		asked = early
-	}
-	session.mutex.Unlock()
 	var turn agent.Turn
 	select {
 	case turn = <-asked.ended:
 		return turn, nil
 	case <-session.link.done:
 		return agent.Turn{}, session.endedError(errConnectionClosed)
+	}
+}
+
+// turnAnswered binds the asked turn to the identifier turn/start's
+// result gives, on the reading goroutine so before the turn's
+// notifications that follow. A turn already seen under that identifier,
+// its turn/started read first, becomes the asked one, and OnTurnByItself
+// is told it is no longer running by itself.
+func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMessage) {
+	var answer struct {
+		Turn struct {
+			Identifier string `json:"id"`
+		} `json:"turn"`
+	}
+	_ = json.Unmarshal(result, &answer)
+	session.mutex.Lock()
+	asked.identifier = answer.Turn.Identifier
+	var early *runningTurn = session.others[asked.identifier]
+	var told func(running bool)
+	if early != nil && session.asked == asked {
+		early.origin = asked.origin
+		early.progress = asked.progress
+		early.ended = asked.ended
+		delete(session.others, asked.identifier)
+		session.asked = early
+		told = session.onTurnByItself
+	}
+	session.mutex.Unlock()
+	if told != nil {
+		told(false)
 	}
 }
 
