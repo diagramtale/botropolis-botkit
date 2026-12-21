@@ -82,8 +82,9 @@ sign-in, `accounts.go` a launcher's account outside a session.
   sign-in gets the same outcome, and a repeated or unknown completion
   is logged and dropped, never stalling the server's answers),
   `CancelLogin`, `Models` (every page of `model/list`, hidden ones
-  marked; a model's id is its name, as on Codex 0.172.0) and `Usage`,
-  until `Stop`. A handshake that fails stops the server and says why.
+  marked; a model's id is its name, as on Codex 0.172.0), `Usage` and
+  `NewestThread` (the folder's thread a `Continue` resumes, for a
+  caller carrying it to another `CODEX_HOME`), until `Stop`. A handshake that fails stops the server and says why.
 
 **Tests:** `session_test.go` and `accounts_test.go` against
 `fake_test.go`, a fake app-server in the test's process, its turns

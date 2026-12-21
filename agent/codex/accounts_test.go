@@ -252,6 +252,27 @@ func TestUsageOutsideASessionReadsThePlansLimits(test *testing.T) {
 	}
 }
 
+// TestNewestThreadOutsideASessionIsTheFoldersNewest checks the thread a
+// Continue would resume is read with no session, and none when there is
+// none.
+func TestNewestThreadOutsideASessionIsTheFoldersNewest(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var accounts *CodexAccounts = openOn(test, fake)
+	var thread string
+	var err error
+	thread, err = accounts.NewestThread(testContext(test), "/work")
+	if err != nil || thread != "" {
+		test.Errorf("NewestThread with no thread = %q, %v; want none", thread, err)
+	}
+	fake.mutex.Lock()
+	fake.threads = []string{"thr_newest"}
+	fake.mutex.Unlock()
+	thread, err = accounts.NewestThread(testContext(test), "/work")
+	if err != nil || thread != "thr_newest" {
+		test.Errorf("NewestThread = %q, %v; want thr_newest", thread, err)
+	}
+}
+
 // TestEffortForKeepsASupportedEffortElseTheModelsDefault checks the rule
 // a session's effort follows.
 func TestEffortForKeepsASupportedEffortElseTheModelsDefault(test *testing.T) {

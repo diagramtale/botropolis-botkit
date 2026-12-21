@@ -138,7 +138,7 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	var method string = "thread/start"
 	if request.Continue {
 		var newest string
-		newest, err = session.newestThread(callContext, request.WorkingFolder)
+		newest, err = newestThread(callContext, session.link, request.WorkingFolder)
 		if err != nil {
 			return err
 		}
@@ -235,13 +235,13 @@ func sandboxOf(request agent.SessionRequest) string {
 
 // newestThread is the newest unarchived thread of folder, empty when it
 // has none.
-func (session *CodexSession) newestThread(callContext context.Context, folder string) (string, error) {
+func newestThread(callContext context.Context, link *connection, folder string) (string, error) {
 	var answer struct {
 		Data []struct {
 			Identifier string `json:"id"`
 		} `json:"data"`
 	}
-	var err error = session.link.call(callContext, "thread/list", map[string]any{
+	var err error = link.call(callContext, "thread/list", map[string]any{
 		"cwd": folder, "limit": 1, "sortKey": "updated_at", "sortDirection": "desc", "archived": false,
 	}, &answer)
 	if err != nil {

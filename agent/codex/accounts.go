@@ -318,6 +318,13 @@ func (accounts *CodexAccounts) Usage(callContext context.Context) (agent.Usage, 
 	return readUsage(callContext, accounts.link)
 }
 
+// NewestThread is the identifier of folder's newest unarchived thread,
+// the one a session started there with Continue resumes; empty when it
+// has none.
+func (accounts *CodexAccounts) NewestThread(callContext context.Context, folder string) (string, error) {
+	return newestThread(callContext, accounts.link, folder)
+}
+
 // Stop ends the server and everything it started.
 func (accounts *CodexAccounts) Stop() {
 	var stop func() = func() {
