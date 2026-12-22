@@ -363,3 +363,76 @@ func TestASessionsTurnsRunAtTheEffortItsModelSupports(test *testing.T) {
 			len(warnings))
 	}
 }
+
+// TestASignInCompletedAsSoonAsItStartsIsNotLost checks a completion read
+// straight after account/login/start's answer, which must find the
+// sign-in already registered.
+func TestASignInCompletedAsSoonAsItStartsIsNotLost(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.completeAtOnce = true
+	var accounts *CodexAccounts = openOn(test, fake)
+	var login CodexLogin
+	var err error
+	login, err = accounts.StartLogin(testContext(test), LoginDeviceCode, "")
+	if err != nil {
+		test.Fatalf("StartLogin: %v", err)
+	}
+	err = accounts.WaitLogin(testContext(test), login.Identifier)
+	if err != nil {
+		test.Errorf("a sign-in completed at once waited with %v, want its success", err)
+	}
+}
+
+// TestASignInsWaitEndsWhenCodexDies checks WaitLogin when the server's
+// output ends mid sign-in, and one that ended before still answering its
+// own outcome.
+func TestASignInsWaitEndsWhenCodexDies(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var accounts *CodexAccounts = openOn(test, fake)
+	var ended CodexLogin
+	var err error
+	ended, err = accounts.StartLogin(testContext(test), LoginBrowser, "")
+	if err != nil {
+		test.Fatalf("StartLogin: %v", err)
+	}
+	fake.completeLogin(ended.Identifier, "")
+	err = accounts.WaitLogin(testContext(test), ended.Identifier)
+	if err != nil {
+		test.Fatalf("the first sign-in waited with %v", err)
+	}
+	var running CodexLogin
+	running, err = accounts.StartLogin(testContext(test), LoginDeviceCode, "")
+	if err != nil {
+		test.Fatalf("StartLogin: %v", err)
+	}
+	fake.Stop(0)
+	err = accounts.WaitLogin(testContext(test), running.Identifier)
+	if !errors.Is(err, errConnectionClosed) {
+		test.Errorf("waiting on a sign-in when Codex died = %v, want errConnectionClosed", err)
+	}
+	err = accounts.WaitLogin(testContext(test), ended.Identifier)
+	if err != nil {
+		test.Errorf("a sign-in that ended before Codex died waited with %v, want its success", err)
+	}
+}
+
+// TestASignInWithNothingToShowIsRefusedAndCancelled checks a sign-in
+// Codex started with no address: refused, and cancelled on Codex's side.
+func TestASignInWithNothingToShowIsRefusedAndCancelled(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.noAddress = true
+	var accounts *CodexAccounts = openOn(test, fake)
+	var err error
+	_, err = accounts.StartLogin(testContext(test), LoginBrowser, "")
+	if err == nil {
+		test.Fatalf("a sign-in with no link to show was started")
+	}
+	var cancelled []map[string]any = fake.requests("account/login/cancel")
+	if len(cancelled) != 1 || cancelled[0]["loginId"] != "login_browser" {
+		test.Errorf("account/login/cancel was sent %v, want the sign-in cancelled", cancelled)
+	}
+	err = accounts.WaitLogin(testContext(test), "login_browser")
+	if err == nil {
+		test.Errorf("a refused sign-in could be waited on")
+	}
+}

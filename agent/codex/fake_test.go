@@ -69,6 +69,11 @@ type fakeAppServer struct {
 	failModels bool
 	// failInitialize makes initialize fail.
 	failInitialize bool
+	// completeAtOnce sends a sign-in's account/login/completed straight
+	// after account/login/start's answer.
+	completeAtOnce bool
+	// noAddress answers a sign-in with its id and no address to show.
+	noAddress bool
 }
 
 // newFakeAppServer is a fake whose turns play the recorded turn.
@@ -271,14 +276,35 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		result = map[string]any{"account": fake.account, "requiresOpenaiAuth": true}
 		fake.mutex.Unlock()
 	case "account/login/start":
+		fake.mutex.Lock()
+		var atOnce bool = fake.completeAtOnce
+		var bare bool = fake.noAddress
+		fake.mutex.Unlock()
+		var started string
 		switch parameters["type"] {
 		case "chatgptDeviceCode":
-			result = map[string]any{"type": "chatgptDeviceCode", "loginId": "login_device",
+			started = "login_device"
+			result = map[string]any{"type": "chatgptDeviceCode", "loginId": started,
 				"verificationUrl": "https://auth.example/codex/device", "userCode": "ABCD-1234"}
 		case "chatgpt":
-			result = map[string]any{"type": "chatgpt", "loginId": "login_browser", "authUrl": "https://auth.example/oauth/authorize"}
+			started = "login_browser"
+			result = map[string]any{"type": "chatgpt", "loginId": started, "authUrl": "https://auth.example/oauth/authorize"}
 		case "apiKey":
+			// Codex 0.172.0 completes a key's sign-in naming none.
 			result = map[string]any{"type": "apiKey"}
+			var keyed func() = func() {
+				fake.sendJSON(map[string]any{"method": "account/login/completed", "params": map[string]any{"loginId": nil, "success": true, "error": nil}})
+			}
+			after = keyed
+		}
+		if bare && started != "" {
+			result = map[string]any{"type": parameters["type"], "loginId": started}
+		}
+		if atOnce && started != "" {
+			var completed func() = func() {
+				fake.completeLogin(started, "")
+			}
+			after = completed
 		}
 	case "account/login/cancel":
 		var cancelled string

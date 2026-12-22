@@ -152,7 +152,9 @@ func handshake(callContext context.Context, link *connection) error {
 
 // notified ends the sign-in account/login/completed names; one that
 // cannot be read, names no sign-in started here, or names one already
-// ended is logged and dropped, never blocking the reading goroutine.
+// ended is logged and dropped, never blocking the reading goroutine. An
+// API key's sign-in, over when StartLogin returns, is completed naming no
+// sign-in and succeeding: it is dropped unlogged.
 func (accounts *CodexAccounts) notified(method string, parameters json.RawMessage) {
 	if method != "account/login/completed" {
 		return
@@ -162,7 +164,14 @@ func (accounts *CodexAccounts) notified(method string, parameters json.RawMessag
 		Success    bool    `json:"success"`
 		Error      *string `json:"error"`
 	}
-	if json.Unmarshal(parameters, &completed) != nil || completed.Identifier == nil {
+	if json.Unmarshal(parameters, &completed) != nil {
+		log.Printf("codex: an unreadable account/login/completed: %s", parameters)
+		return
+	}
+	if completed.Identifier == nil && completed.Success {
+		return
+	}
+	if completed.Identifier == nil {
 		log.Printf("codex: an account/login/completed naming no sign-in: %s", parameters)
 		return
 	}
@@ -221,7 +230,10 @@ func (accounts *CodexAccounts) Account(callContext context.Context) (CodexAccoun
 // StartLogin starts a sign-in by method, LoginDeviceCode, LoginBrowser or
 // LoginSecretKey with secretKey; any other method, or a secret key's
 // with no key, is refused before Codex is asked. A secret key's sign-in is
-// over when it returns.
+// over when it returns; Codex keeps any key without checking it, so a
+// caller learns whether it works from Usage or a turn, never from this.
+// A sign-in whose context ends after Codex was asked is never learned
+// of: Codex ends it at the next StartLogin, or Stop.
 func (accounts *CodexAccounts) StartLogin(callContext context.Context, method string, secretKey string) (CodexLogin, error) {
 	var parameters map[string]any = map[string]any{"type": method}
 	switch method {
@@ -263,6 +275,12 @@ func (accounts *CodexAccounts) StartLogin(callContext context.Context, method st
 	}
 	if method != LoginSecretKey && (login.Identifier == "" || login.Address == "") {
 		accounts.forget(login.Identifier)
+		if login.Identifier != "" {
+			var err error = accounts.CancelLogin(callContext, login.Identifier)
+			if err != nil {
+				log.Printf("codex: cancelling sign-in %s, which answered nothing to show: %v", login.Identifier, err)
+			}
+		}
 		return CodexLogin{}, errors.New("codex: account/login/start answered no sign-in to wait on")
 	}
 	return login, nil

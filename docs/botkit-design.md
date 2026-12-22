@@ -806,7 +806,10 @@ wizard, as `CodexAccounts`:
 device code (an address and a one-time code), browser link or secret key,
 `WaitLogin` waits for its `account/login/completed` and `CancelLogin` is
 `account/login/cancel`; `Models` is every page of `model/list`; `Usage`
-is `account/rateLimits/read`, as a session's. The secret key is passed to
+is `account/rateLimits/read`, as a session's; `NewestThread` is the
+newest thread `thread/list` gives for the launcher's folder, so a
+conversation can be carried to another `CODEX_HOME`. Codex keeps any secret
+key without checking it: whether it works shows in `Usage` or a turn. The secret key is passed to
 Codex alone, which keeps it in its own store
 (BotDevTeam's `docs/codex-harness-design.md`).
 
