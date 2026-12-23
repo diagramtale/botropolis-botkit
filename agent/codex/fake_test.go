@@ -1,6 +1,7 @@
 // A fake `codex app-server` in the test's own process: it records every
 // request and notification the session sends, answers each as Codex
-// 0.156.1 does, and plays a turn's notifications as recorded in testdata.
+// 0.156.1 does (its account and model calls as 0.172.0 does), and plays a
+// turn's notifications as recorded in testdata.
 
 package codex
 
@@ -60,6 +61,19 @@ type fakeAppServer struct {
 	stopOnce   sync.Once
 	// failStart makes thread/start fail.
 	failStart bool
+	// account is account/read's account, nil when signed out.
+	account map[string]any
+	// models are model/list's models, two to a page; nil answers none.
+	models []map[string]any
+	// failModels makes model/list fail.
+	failModels bool
+	// failInitialize makes initialize fail.
+	failInitialize bool
+	// completeAtOnce sends a sign-in's account/login/completed straight
+	// after account/login/start's answer.
+	completeAtOnce bool
+	// noAddress answers a sign-in with its id and no address to show.
+	noAddress bool
 }
 
 // newFakeAppServer is a fake whose turns play the recorded turn.
@@ -176,6 +190,13 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 	var after func()
 	switch request.Method {
 	case "initialize":
+		fake.mutex.Lock()
+		var refused bool = fake.failInitialize
+		fake.mutex.Unlock()
+		if refused {
+			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32000, "message": "bad config.toml"}})
+			return
+		}
 		result = map[string]any{"userAgent": "fake", "platformOs": "linux"}
 	case "thread/list":
 		fake.mutex.Lock()
@@ -250,6 +271,58 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 			"github":     map[string]any{"url": "https://example.com/mcp"},
 			"machine":    map[string]any{"command": "/usr/local/bin/machine-server"},
 		}}}
+	case "account/read":
+		fake.mutex.Lock()
+		result = map[string]any{"account": fake.account, "requiresOpenaiAuth": true}
+		fake.mutex.Unlock()
+	case "account/login/start":
+		fake.mutex.Lock()
+		var atOnce bool = fake.completeAtOnce
+		var bare bool = fake.noAddress
+		fake.mutex.Unlock()
+		var started string
+		switch parameters["type"] {
+		case "chatgptDeviceCode":
+			started = "login_device"
+			result = map[string]any{"type": "chatgptDeviceCode", "loginId": started,
+				"verificationUrl": "https://auth.example/codex/device", "userCode": "ABCD-1234"}
+		case "chatgpt":
+			started = "login_browser"
+			result = map[string]any{"type": "chatgpt", "loginId": started, "authUrl": "https://auth.example/oauth/authorize"}
+		case "apiKey":
+			// Codex 0.172.0 completes a key's sign-in naming none.
+			result = map[string]any{"type": "apiKey"}
+			var keyed func() = func() {
+				fake.sendJSON(map[string]any{"method": "account/login/completed", "params": map[string]any{"loginId": nil, "success": true, "error": nil}})
+			}
+			after = keyed
+		}
+		if bare && started != "" {
+			result = map[string]any{"type": parameters["type"], "loginId": started}
+		}
+		if atOnce && started != "" {
+			var completed func() = func() {
+				fake.completeLogin(started, "")
+			}
+			after = completed
+		}
+	case "account/login/cancel":
+		var cancelled string
+		cancelled, _ = parameters["loginId"].(string)
+		var ended func() = func() {
+			fake.completeLogin(cancelled, "Login was cancelled")
+		}
+		after = ended
+	case "model/list":
+		fake.mutex.Lock()
+		var models []map[string]any = fake.models
+		var failing bool = fake.failModels
+		fake.mutex.Unlock()
+		if failing {
+			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32000, "message": "no catalog"}})
+			return
+		}
+		result = fake.modelPage(models, parameters["cursor"])
 	case "mcpServer/oauth/login":
 		result = map[string]any{"authorizationUrl": "https://auth.example/authorize?state=fake"}
 	}
@@ -327,4 +400,48 @@ func (fake *fakeAppServer) launchedArguments() []string {
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()
 	return fake.command.Args[1:]
+}
+
+// modelPage is model/list's page at cursor, two models to a page, its
+// cursor naming where the next begins.
+func (fake *fakeAppServer) modelPage(models []map[string]any, cursor any) map[string]any {
+	var start int
+	var named string
+	var isString bool
+	named, isString = cursor.(string)
+	if isString {
+		_, _ = fmt.Sscanf(named, "from-%d", &start)
+	}
+	var end int = min(start+2, len(models))
+	var page []map[string]any = []map[string]any{}
+	if start < end {
+		page = models[start:end]
+	}
+	var next any
+	if end < len(models) {
+		next = fmt.Sprintf("from-%d", end)
+	}
+	return map[string]any{"data": page, "nextCursor": next}
+}
+
+// completeLogin sends account/login/completed for the sign-in identifier
+// names: a success, or a failure with reason.
+func (fake *fakeAppServer) completeLogin(identifier string, reason string) {
+	var parameters map[string]any = map[string]any{"loginId": identifier, "success": reason == "", "error": nil}
+	if reason != "" {
+		parameters["error"] = reason
+	}
+	fake.sendJSON(map[string]any{"method": "account/login/completed", "params": parameters})
+}
+
+// codexModel is a model as model/list gives it.
+func codexModel(identifier string, isDefault bool, defaultEffort string, efforts ...string) map[string]any {
+	var supported []map[string]any = []map[string]any{}
+	var effort string
+	for _, effort = range efforts {
+		supported = append(supported, map[string]any{"reasoningEffort": effort, "description": effort})
+	}
+	return map[string]any{"id": identifier, "model": identifier, "displayName": strings.ToUpper(identifier),
+		"isDefault": isDefault, "hidden": false, "defaultReasoningEffort": defaultEffort,
+		"supportedReasoningEfforts": supported, "description": ""}
 }

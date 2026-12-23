@@ -793,8 +793,25 @@ and turns off, in its thread's configuration, each MCP server it gives
 that is not the request's (`mcp_servers.<name>.enabled = false`), as
 `-c mcp_servers={}` merges with `config.toml` and removes none. A model is in
 Codex's own naming, as `model/list` gives it; `Effort` is the turn's reasoning
-effort. Codex signs in with its own `codex login`, in `CODEX_HOME`,
-which a bot sets through `Environment`.
+effort, fitted to the model the thread runs on (as `thread/start` or
+`SwitchModel` names it): the effort asked when `model/list` lists it among
+the model's supported efforts, else the model's default effort; the effort
+asked, `OnWarning` told, when the models cannot be read. Codex signs in
+in `CODEX_HOME`, which a bot sets through `Environment`.
+
+Outside a session, `codex.OpenAccounts` starts a short-lived `codex
+app-server` on a launcher's program and whole environment, for a setup
+wizard, as `CodexAccounts`:
+`Account` is `account/read`; `StartLogin` is `account/login/start` by
+device code (an address and a one-time code), browser link or secret key,
+`WaitLogin` waits for its `account/login/completed` and `CancelLogin` is
+`account/login/cancel`; `Models` is every page of `model/list`; `Usage`
+is `account/rateLimits/read`, as a session's; `NewestThread` is the
+newest thread `thread/list` gives for the launcher's folder, so a
+conversation can be carried to another `CODEX_HOME`. Codex keeps any secret
+key without checking it: whether it works shows in `Usage` or a turn. The secret key is passed to
+Codex alone, which keeps it in its own store
+(BotDevTeam's `docs/codex-harness-design.md`).
 
 #### Switching, as a provider writes it
 
@@ -1078,6 +1095,21 @@ launchers run Codex is not part of this task.
     and `agent/opencode` from botkit, holds no `internal/agent`,
     `internal/claude` or `internal/opencode`, and its tests pass; its
     docs name botkit's packages for the contract.
+
+27. Codex accounts: tests against the fake `codex app-server` show
+    `OpenAccounts` running `app-server` in the environment given, a
+    missing program as `agent.ErrLauncherMissing`; `Account` signed out
+    and signed in; a device code's address and code, its sign-in ending
+    in success and in failure with Codex's reason; a browser link and
+    its cancel; a secret key sent, its completion naming no sign-in
+    never logged, and a sign-in with no key or another
+    method refused before Codex is asked; every page of `model/list`
+    with each model's efforts; `Usage`; and a session's turns run at the
+    effort its model supports, refitted when it switches model, the
+    effort asked when the models cannot be read; a repeated
+    completion stalling nothing and two waits on one sign-in getting
+    its one outcome; a cancel ending the sign-in as Codex reports it;
+    and a refused handshake stopping the server.
 
 ## Open
 

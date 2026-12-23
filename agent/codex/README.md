@@ -8,7 +8,7 @@ names none; a starter given `Launchers` runs the command and environment
 they answer instead. `rpc.go` is the connection, `starter.go` the
 command and its overrides, `session.go` the thread and its turns,
 `items.go` a turn's items as its steps, `controls.go` usage and the MCP
-sign-in.
+sign-in, `accounts.go` a launcher's account outside a session.
 
 **Imports:** `agent` and `internal/subprocess`.
 
@@ -65,12 +65,29 @@ sign-in.
   `config/mcpServer/reload`, `mcpServer/oauth/login`, and the browser's
   callback handed to Codex's own listener, waiting for
   `mcpServer/oauthLogin/completed`.
-- Codex signs in with its own `codex login`, in `CODEX_HOME`, which a
-  bot sets through the request's `Environment`. A model is in Codex's
-  naming, as `model/list` gives it.
+- Codex signs in in `CODEX_HOME`, which a bot sets through the
+  request's `Environment`. A model is in Codex's naming, as `model/list`
+  gives it. A turn's effort is fitted to the model the thread runs on
+  (`EffortFor`): the effort asked when the model supports it, else the
+  model's default. The models are read as the thread starts and at each
+  `SwitchModel`, which sets the model and its effort together; a list
+  that cannot be read keeps the effort asked, `OnWarning` told.
+- `OpenAccounts` is a launcher's account outside a session, for a setup
+  wizard: `CodexAccounts`, a short-lived `codex app-server` run in the
+  whole environment given (the caller passes the launcher's own, its
+  `CODEX_HOME` set), answering `Account` (`account/read`), `StartLogin`
+  (`account/login/start`: `LoginDeviceCode`, `LoginBrowser`, or
+  `LoginSecretKey` with the key, any other refused before Codex is
+  asked), `WaitLogin` (its `account/login/completed`; every wait on one
+  sign-in gets the same outcome, and a repeated or unknown completion
+  is logged and dropped, never stalling the server's answers),
+  `CancelLogin`, `Models` (every page of `model/list`, hidden ones
+  marked; a model's id is its name, as on Codex 0.172.0), `Usage` and
+  `NewestThread` (the folder's thread a `Continue` resumes, for a
+  caller carrying it to another `CODEX_HOME`), until `Stop`. A handshake that fails stops the server and says why.
 
-**Tests:** `session_test.go` against `fake_test.go`, a fake app-server
-in the test's process, its turns played from a turn recorded from Codex
-0.156.1 (`testdata/`); `live_session_test.go` against real Codex, only
-when `BOTKIT_LIVE_CODEX` names a launcher, since it spends the
-account's usage.
+**Tests:** `session_test.go` and `accounts_test.go` against
+`fake_test.go`, a fake app-server in the test's process, its turns
+played from a turn recorded from Codex 0.156.1 (`testdata/`);
+`live_session_test.go` against real Codex, only when `BOTKIT_LIVE_CODEX`
+names a launcher, since it spends the account's usage.

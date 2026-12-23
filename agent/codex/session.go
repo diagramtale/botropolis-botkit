@@ -25,13 +25,16 @@ type CodexSession struct {
 	link   *connection
 
 	// mutex guards everything below it.
-	mutex    sync.Mutex
-	thread   string
-	model    string
-	effort   string
-	status   agent.Status
-	stopped  bool
-	stopOnce sync.Once
+	mutex  sync.Mutex
+	thread string
+	model  string
+	effort string
+	// askedEffort is the effort the request asked for, which effort is
+	// fitted to each model the session runs on; it never changes.
+	askedEffort string
+	status      agent.Status
+	stopped     bool
+	stopOnce    sync.Once
 	// asked is the turn an Ask waits for, nil when none does.
 	asked *runningTurn
 	// others are the turns the session runs that no Ask waits for, by id.
@@ -69,6 +72,7 @@ func newSession(request agent.SessionRequest, server launchedServer) *CodexSessi
 		server:         server,
 		model:          request.Model,
 		effort:         request.Effort,
+		askedEffort:    request.Effort,
 		others:         map[string]*runningTurn{},
 		onUnaskedTurn:  request.OnUnaskedTurn,
 		onTurnByItself: request.OnTurnByItself,
@@ -106,12 +110,7 @@ type threadAnswer struct {
 // open makes the handshake, then starts the thread, or resumes the
 // folder's newest on Continue, starting one when there is none.
 func (session *CodexSession) open(callContext context.Context, request agent.SessionRequest) error {
-	var err error = session.link.call(callContext, "initialize",
-		map[string]any{"clientInfo": map[string]string{"name": clientName, "version": "1"}}, nil)
-	if err != nil {
-		return err
-	}
-	err = session.link.notify("initialized", nil)
+	var err error = handshake(callContext, session.link)
 	if err != nil {
 		return err
 	}
@@ -139,7 +138,7 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	var method string = "thread/start"
 	if request.Continue {
 		var newest string
-		newest, err = session.newestThread(callContext, request.WorkingFolder)
+		newest, err = newestThread(callContext, session.link, request.WorkingFolder)
 		if err != nil {
 			return err
 		}
@@ -163,8 +162,36 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	}
 	session.status.Model = session.model
 	session.status.SessionIdentifier = session.thread
+	var model string = session.model
+	session.mutex.Unlock()
+	var effort string = session.fittedEffort(callContext, model)
+	session.mutex.Lock()
+	// A SwitchModel made meanwhile set its own model's effort.
+	if session.model == model {
+		session.effort = effort
+	}
 	session.mutex.Unlock()
 	return nil
+}
+
+// fittedEffort is the effort a turn on model runs at: the effort the
+// request asked, fitted to the model (EffortFor). A model list that cannot
+// be read keeps the effort asked, OnWarning told why.
+func (session *CodexSession) fittedEffort(callContext context.Context, model string) string {
+	var wanted string = session.askedEffort
+	if wanted == "" {
+		return ""
+	}
+	var models []CodexModel
+	var err error
+	models, err = listModels(callContext, session.link)
+	if err != nil {
+		if session.onWarning != nil {
+			session.onWarning(fmt.Sprintf("codex: the models could not be read, so effort %s is kept for %s: %v", wanted, model, err))
+		}
+		return wanted
+	}
+	return EffortFor(models, model, wanted)
 }
 
 // foreignServers are the MCP servers Codex's own configuration gives the
@@ -208,13 +235,13 @@ func sandboxOf(request agent.SessionRequest) string {
 
 // newestThread is the newest unarchived thread of folder, empty when it
 // has none.
-func (session *CodexSession) newestThread(callContext context.Context, folder string) (string, error) {
+func newestThread(callContext context.Context, link *connection, folder string) (string, error) {
 	var answer struct {
 		Data []struct {
 			Identifier string `json:"id"`
 		} `json:"data"`
 	}
-	var err error = session.link.call(callContext, "thread/list", map[string]any{
+	var err error = link.call(callContext, "thread/list", map[string]any{
 		"cwd": folder, "limit": 1, "sortKey": "updated_at", "sortDirection": "desc", "archived": false,
 	}, &answer)
 	if err != nil {
@@ -366,11 +393,15 @@ func (session *CodexSession) Interrupt(callContext context.Context) error {
 	return session.link.call(callContext, "turn/interrupt", map[string]any{"threadId": thread, "turnId": running.identifier}, nil)
 }
 
-// SwitchModel runs the turns that follow on model, in Codex's naming.
+// SwitchModel runs the turns that follow on model, in Codex's naming, at
+// the effort asked fitted to it (fittedEffort); the model and its effort
+// change together, so no turn starts on one with the other's.
 func (session *CodexSession) SwitchModel(callContext context.Context, model string) (string, error) {
+	var effort string = session.fittedEffort(callContext, model)
 	session.mutex.Lock()
 	defer session.mutex.Unlock()
 	session.model = model
+	session.effort = effort
 	session.status.Model = model
 	return model, nil
 }

@@ -34,10 +34,15 @@ type rateLimitSnapshot struct {
 
 // Usage reads the account's plan and its limits, the shortest first.
 func (session *CodexSession) Usage(callContext context.Context) (agent.Usage, error) {
+	return readUsage(callContext, session.link)
+}
+
+// readUsage reads account/rateLimits/read's plan and limits on link.
+func readUsage(callContext context.Context, link *connection) (agent.Usage, error) {
 	var answer struct {
 		RateLimits rateLimitSnapshot `json:"rateLimits"`
 	}
-	var err error = session.link.call(callContext, "account/rateLimits/read", nil, &answer)
+	var err error = link.call(callContext, "account/rateLimits/read", nil, &answer)
 	if err != nil {
 		return agent.Usage{}, err
 	}
