@@ -1101,7 +1101,8 @@ launchers run Codex is not part of this task.
     missing program as `agent.ErrLauncherMissing`; `Account` signed out
     and signed in; a device code's address and code, its sign-in ending
     in success and in failure with Codex's reason; a browser link and
-    its cancel; a secret key sent, and a sign-in with no key or another
+    its cancel; a secret key sent, its completion naming no sign-in
+    never logged, and a sign-in with no key or another
     method refused before Codex is asked; every page of `model/list`
     with each model's efforts; `Usage`; and a session's turns run at the
     effort its model supports, refitted when it switches model, the

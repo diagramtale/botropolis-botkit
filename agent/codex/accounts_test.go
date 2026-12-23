@@ -5,8 +5,11 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"log"
 	"reflect"
 	"strings"
 	"testing"
@@ -186,11 +189,26 @@ func TestAFailedHandshakeStopsTheServerAndSaysWhy(test *testing.T) {
 func TestASecretKeySignInSendsTheKeyAndAnythingElseIsRefusedUnasked(test *testing.T) {
 	var fake *fakeAppServer = newFakeAppServer(test)
 	var accounts *CodexAccounts = openOn(test, fake)
+	var logged *bytes.Buffer = &bytes.Buffer{}
+	var before io.Writer = log.Writer()
+	log.SetOutput(logged)
+	var restore func() = func() { log.SetOutput(before) }
+	test.Cleanup(restore)
 	var login CodexLogin
 	var err error
 	login, err = accounts.StartLogin(testContext(test), LoginSecretKey, "sk-test-key")
 	if err != nil || login != (CodexLogin{}) {
 		test.Errorf("an API key's StartLogin = %+v, %v; want it over", login, err)
+	}
+	// the fake sends the key's completion, naming no sign-in, after its
+	// answer and before account/read's, so it has been read once that is
+	_, err = accounts.Account(testContext(test))
+	if err != nil {
+		test.Errorf("Account after the key's sign-in: %v", err)
+	}
+	log.SetOutput(before)
+	if logged.Len() != 0 {
+		test.Errorf("the key's sign-in completion was logged: %s", logged)
 	}
 	var sent []map[string]any = fake.requests("account/login/start")
 	if len(sent) != 1 || sent[0]["type"] != "apiKey" || sent[0]["apiKey"] != "sk-test-key" {
