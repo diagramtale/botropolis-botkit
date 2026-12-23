@@ -46,14 +46,16 @@ func TestAccountsRunTheLaunchersAppServerAndReadItsAccount(test *testing.T) {
 		!reflect.DeepEqual(fake.command.Env, []string{"CODEX_HOME=/launchers/work"}) {
 		test.Errorf("the app-server ran as %s %q in %q", fake.command.Path, fake.launchedArguments(), fake.command.Env)
 	}
-	if len(fake.requests("initialize")) != 1 || len(fake.requests("initialized")) != 1 {
-		test.Errorf("the handshake was not made")
-	}
 	var account CodexAccount
 	var err error
 	account, err = accounts.Account(testContext(test))
 	if err != nil || account != (CodexAccount{}) {
 		test.Errorf("signed out, Account = %+v, %v; want nothing", account, err)
+	}
+	// initialized is a notification, answered by nothing: the fake has read
+	// it once it has answered account/read, which follows it on the pipe
+	if len(fake.requests("initialize")) != 1 || len(fake.requests("initialized")) != 1 {
+		test.Errorf("the handshake was not made")
 	}
 	fake.mutex.Lock()
 	fake.account = map[string]any{"type": "chatgpt", "email": "dev@example.com", "planType": "pro"}
