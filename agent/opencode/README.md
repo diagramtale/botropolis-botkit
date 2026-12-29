@@ -8,11 +8,11 @@ the bot, driven over its HTTP API and event stream. Moved from devteam's
 OpenCode runs behind the contract, what v2.5.1 was checked for and the
 package's acceptance criteria are canonical here; what devteam decides
 (which launcher is OpenCode, a bot's model, installing and signing in
-from the wizard) is in BotDevTeam's `docs/opencode-harness-design.md`. The server is started
-as the request's `Launcher`, a program by name or path, or `opencode`
-when it names none; a starter given `Launchers` runs the command and
-environment they answer instead (devteam's kept launchers). It runs in
-the bot's working folder (`server.go`, `config.go`); `OpenCodeStarter`
+from the wizard) is in BotDevTeam's `docs/opencode-harness-design.md`.
+The server is started as the request's `Launcher`, a program by name or
+path, or `opencode` when it names none; a starter given `Launchers` runs
+the command and environment they answer instead (devteam's kept
+launchers). It runs in the bot's working folder (`server.go`, `config.go`); `OpenCodeStarter`
 creates the session there and folds its event stream into a turn's
 steps (`starter.go`, `session.go`, `events.go`). `Installer` installs
 the pinned OpenCode release where a machine has none (`install.go`,
@@ -117,6 +117,8 @@ which also calls its launcher package's `ForgetPrograms` after
 - The session's model, for `Status`, is the one `session.step.started`
   names. A turn's `EndedAt` is the time of the execution's end event, and
   its `OutputLost` is set when an event of the turn cannot be read.
+- An OpenCode session never raises an unasked turn: `OnUnaskedTurn` and
+  `OnTurnByItself` go unused.
 - `agent.MCPSignIn` is not implemented, so a caller's MCP sign-in
   answers unavailable.
 - `Stop` closes the event stream, then stops the server as above.
@@ -150,7 +152,9 @@ apart; BotDevTeam's `docs/opencode-harness-design.md` §Installing OpenCode, sig
 and choosing a model). A bot's own server runs on its launcher's folders
 too (`serverEnvironment`).
 
-**Checked on v2.5.1**, the pinned version, for what this package relies on:
+## Checked on v2.5.1
+
+The pinned version was checked for what this package relies on:
 
 - `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR` are read: with them set, the
   global configuration does not load and the starter's does.
@@ -180,8 +184,10 @@ too (`serverEnvironment`).
 - `OPENCODE_DISABLE_CLAUDE_CODE`'s effect needs a model turn to observe,
   and is still to be checked by hand with OpenCode signed in.
 
-**Acceptance criteria** (moved from BotDevTeam's
-`docs/opencode-harness-design.md`, keeping their names there):
+## Acceptance criteria
+
+Moved from BotDevTeam's `docs/opencode-harness-design.md`, keeping their
+names there:
 
 - **AC6** A session started with `Continue` takes up the newest session
   of its working folder, or starts one when the folder has none, and runs
