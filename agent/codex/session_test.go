@@ -33,9 +33,15 @@ func botRequest(folder string) agent.SessionRequest {
 
 // startOn starts a session for request on fake.
 func startOn(test *testing.T, fake *fakeAppServer, request agent.SessionRequest) *CodexSession {
+	return startWith(test, fake, request, CodexStarter{})
+}
+
+func startWith(test *testing.T, fake *fakeAppServer, request agent.SessionRequest, starter CodexStarter) *CodexSession {
+	test.Helper()
+	starter.launch = fake.launch
 	var session agent.Session
 	var err error
-	session, err = CodexStarter{launch: fake.launch}.Start(request)
+	session, err = starter.Start(request)
 	if err != nil {
 		test.Fatalf("Start: %v", err)
 	}
@@ -74,7 +80,8 @@ func TestASessionStartsAThreadWithItsInstructionsModelAndServers(test *testing.T
 	}
 	var parameters map[string]any = started[0]
 	if parameters["developerInstructions"] != "You are a bot." || parameters["model"] != "gpt-5.5" ||
-		parameters["cwd"] != folder || parameters["approvalPolicy"] != "never" || parameters["sandbox"] != "workspace-write" {
+		parameters["cwd"] != folder || parameters["approvalPolicy"] != "never" ||
+		parameters["approvalsReviewer"] != nil || parameters["sandbox"] != "workspace-write" {
 		test.Errorf("thread/start was sent %v", parameters)
 	}
 	if len(fake.requests("initialize")) != 1 || len(fake.requests("initialized")) != 1 {
@@ -83,6 +90,37 @@ func TestASessionStartsAThreadWithItsInstructionsModelAndServers(test *testing.T
 	var status agent.Status = session.Status()
 	if status.SessionIdentifier != "thr_new" || status.Model != "gpt-fake" {
 		test.Errorf("the status is %+v", status)
+	}
+}
+
+// TestAutomaticReviewAppliesToNewAndResumedThreads checks the policy sent
+// to Codex and the boundary a locked-down request keeps.
+func TestAutomaticReviewAppliesToNewAndResumedThreads(test *testing.T) {
+	type reviewScenario struct {
+		method     string
+		lockedDown bool
+		policy     string
+		reviewer   any
+		sandbox    string
+	}
+	var scenario reviewScenario
+	for _, scenario = range []reviewScenario{
+		{"thread/start", false, "on-request", "auto_review", "workspace-write"},
+		{"thread/resume", false, "on-request", "auto_review", "workspace-write"},
+		{"thread/start", true, "never", nil, "read-only"},
+		{"thread/resume", true, "never", nil, "read-only"},
+	} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.threads = []string{"thr_newest"}
+		var request agent.SessionRequest = botRequest(test.TempDir())
+		request.Continue = scenario.method == "thread/resume"
+		request.LockedDown = scenario.lockedDown
+		startWith(test, fake, request, CodexStarter{AutoReview: true})
+		var sent []map[string]any = fake.requests(scenario.method)
+		if len(sent) != 1 || sent[0]["approvalPolicy"] != scenario.policy ||
+			sent[0]["approvalsReviewer"] != scenario.reviewer || sent[0]["sandbox"] != scenario.sandbox {
+			test.Errorf("%s (locked down %t) was sent %v", scenario.method, scenario.lockedDown, sent)
+		}
 	}
 }
 
@@ -99,7 +137,8 @@ func TestContinueResumesTheFoldersNewestThread(test *testing.T) {
 		test.Errorf("thread/list was sent %v", listed)
 	}
 	var resumed []map[string]any = fake.requests("thread/resume")
-	if len(resumed) != 1 || resumed[0]["threadId"] != "thr_newest" || resumed[0]["developerInstructions"] != "You are a bot." {
+	if len(resumed) != 1 || resumed[0]["threadId"] != "thr_newest" || resumed[0]["developerInstructions"] != "You are a bot." ||
+		resumed[0]["approvalPolicy"] != "never" || resumed[0]["approvalsReviewer"] != nil {
 		test.Errorf("thread/resume was sent %v", resumed)
 	}
 	if session.Status().SessionIdentifier != "thr_newest" {
@@ -350,8 +389,15 @@ func TestTheMCPSignInListsReloadsAndSignsIn(test *testing.T) {
 // TestEveryApprovalIsRefused makes the requests a bot cannot answer and
 // checks each answer.
 func TestEveryApprovalIsRefused(test *testing.T) {
+	checkApprovalRefusals(test, CodexStarter{})
+	checkApprovalRefusals(test, CodexStarter{AutoReview: true})
+}
+
+// Even with automatic review, a request reaching the bot is for a human.
+func checkApprovalRefusals(test *testing.T, starter CodexStarter) {
+	test.Helper()
 	var fake *fakeAppServer = newFakeAppServer(test)
-	startOn(test, fake, botRequest(test.TempDir()))
+	startWith(test, fake, botRequest(test.TempDir()), starter)
 	var cases map[string]string = map[string]string{
 		"item/commandExecution/requestApproval": `{"decision":"decline"}`,
 		"item/fileChange/requestApproval":       `{"decision":"decline"}`,
