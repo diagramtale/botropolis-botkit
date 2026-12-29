@@ -12,9 +12,10 @@ from the wizard) is in BotDevTeam's `docs/opencode-harness-design.md`.
 The server is started as the request's `Launcher`, a program by name or
 path, or `opencode` when it names none; a starter given `Launchers` runs
 the command and environment they answer instead (devteam's kept
-launchers). It runs in the bot's working folder (`server.go`, `config.go`); `OpenCodeStarter`
-creates the session there and folds its event stream into a turn's
-steps (`starter.go`, `session.go`, `events.go`). `Installer` installs
+launchers). It runs in the bot's working folder (`server.go`,
+`config.go`); `OpenCodeStarter` creates the session there and folds its
+event stream into a turn's steps (`starter.go`, `session.go`,
+`events.go`). `Installer` installs
 the pinned OpenCode release where a machine has none (`install.go`,
 `release.go`); `Accounts` reads a launcher's sign-ins and models
 (`accounts.go`).
