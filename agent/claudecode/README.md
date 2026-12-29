@@ -41,6 +41,10 @@ session's MCP servers listed, reconnected and signed in with `mcp_status`,
   `tool_use_id`. Its `ThinkingTokens` is the sum of the `thinking_tokens`
   frames' `estimated_tokens_delta`, as their `estimated_tokens` counts one
   thinking block only (`frame_test.go`).
+- `OnCallUsage` is told each main-conversation call once, from its
+  first assistant frame: the frames of one answer's content blocks repeat
+  its message `id` and usage, and a sub-agent's frames are not told
+  (`call_usage_test.go`).
 - A session started from within Claude Code does not inherit `CLAUDECODE`.
 - A session never inherits `ANTHROPIC_API_KEY`: it gets one only from the
   starter's `SecretKey` (devteam's `claude_auth = "api_key"`), and only on a

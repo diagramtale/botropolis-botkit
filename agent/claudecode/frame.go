@@ -27,8 +27,11 @@ type frame struct {
 	// the main conversation's context.
 	ParentToolUseIdentifier *string `json:"parent_tool_use_id"`
 	Message                 struct {
-		Usage   *tokenUsage    `json:"usage"`
-		Content []contentBlock `json:"content"`
+		// Identifier names the model's answer, which each of its content
+		// blocks' frames repeats, with the same usage.
+		Identifier string         `json:"id"`
+		Usage      *tokenUsage    `json:"usage"`
+		Content    []contentBlock `json:"content"`
 	} `json:"message"`
 	// EstimatedDelta is what a thinking_tokens frame adds to the
 	// estimate of the reasoning. Its estimated_tokens is the running total
@@ -173,11 +176,12 @@ func (decoded frame) thinkingTokens() (int, bool) {
 	return *decoded.EstimatedDelta, true
 }
 
-// tokenUsage is an assistant frame's count of the tokens it read.
+// tokenUsage is an assistant frame's count of the tokens it read and wrote.
 type tokenUsage struct {
 	InputTokens         int `json:"input_tokens"`
 	CacheCreationTokens int `json:"cache_creation_input_tokens"`
 	CacheReadTokens     int `json:"cache_read_input_tokens"`
+	OutputTokens        int `json:"output_tokens"`
 }
 
 // modelUsage is what a result reports of one model.
@@ -239,6 +243,19 @@ func (decoded frame) contextTokens() (int, bool) {
 	}
 	var usage *tokenUsage = decoded.Message.Usage
 	return usage.InputTokens + usage.CacheCreationTokens + usage.CacheReadTokens, true
+}
+
+// callUsage returns the usage of the main conversation's call an assistant
+// frame belongs to, and the call's message ID, which its other frames
+// repeat; false for any other frame.
+func (decoded frame) callUsage() (agent.CallUsage, string, bool) {
+	if decoded.Type != "assistant" || decoded.ParentToolUseIdentifier != nil || decoded.Message.Usage == nil {
+		return agent.CallUsage{}, "", false
+	}
+	var usage *tokenUsage = decoded.Message.Usage
+	return agent.CallUsage{SessionIdentifier: decoded.SessionIdentifier, InputTokens: usage.InputTokens,
+		CacheCreationTokens: usage.CacheCreationTokens, CacheReadTokens: usage.CacheReadTokens,
+		OutputTokens: usage.OutputTokens}, decoded.Message.Identifier, true
 }
 
 // contextWindow returns the context size a result reports for model, or the

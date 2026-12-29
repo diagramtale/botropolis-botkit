@@ -94,6 +94,28 @@ type SessionRequest struct {
 	// itself, such as OnUnaskedTurn's, and false as that turn ends or the
 	// agent's process ends, in order, never twice the same in a row.
 	OnTurnByItself func(running bool)
+	// OnCallUsage, when set, is told the tokens of each call the agent
+	// makes to its model in the main conversation, once per call, as its
+	// answer comes; a sub-agent's calls are not told. A harness that cannot
+	// tell a call's tokens tells none (BotDevTeam's
+	// docs/kai-widgets-design.md §A delivery bot's Status widget).
+	OnCallUsage func(usage CallUsage)
+}
+
+// CallUsage is the tokens of one call to the model: those it read, uncached,
+// written to the cache and read from it, and those it wrote.
+type CallUsage struct {
+	// SessionIdentifier names the agent's conversation the call is in.
+	SessionIdentifier   string
+	InputTokens         int
+	CacheCreationTokens int
+	CacheReadTokens     int
+	OutputTokens        int
+}
+
+// ContextTokens is the context the call read: its input, cached or not.
+func (usage CallUsage) ContextTokens() int {
+	return usage.InputTokens + usage.CacheCreationTokens + usage.CacheReadTokens
 }
 
 // ToolServer is an MCP server the session spawns on standard input and output.

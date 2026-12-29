@@ -128,6 +128,8 @@ type ClaudeSession struct {
 	// onTurnByItself is told as a turn Claude Code runs by itself begins and
 	// ends; nil, no one is.
 	onTurnByItself func(running bool)
+	// onCallUsage is told each main-conversation call's tokens, once.
+	onCallUsage func(usage agent.CallUsage)
 	// mcpSigningIn is the MCP server a sign-in was started for and not yet
 	// finished; empty when none (mcp.go).
 	mcpSigningIn string
@@ -259,6 +261,7 @@ func startSession(request agent.SessionRequest, secretKey string, plugins Plugin
 		steered:         map[string]string{},
 		onUnaskedTurn:   request.OnUnaskedTurn,
 		onTurnByItself:  request.OnTurnByItself,
+		onCallUsage:     request.OnCallUsage,
 	}
 	var readOutput func() = func() {
 		defer outputReader.Close()
@@ -598,6 +601,20 @@ func (session *ClaudeSession) readFrames(output io.Reader) {
 		}
 	}
 	defer tellTurnByItself(false)
+	// The call last told: an answer's content blocks come as frames of
+	// their own, each repeating the call's message ID and usage.
+	var lastCall string
+	var tellCallUsage func(decoded frame) = func(decoded frame) {
+		var usage agent.CallUsage
+		var call string
+		var counted bool
+		usage, call, counted = decoded.callUsage()
+		if !counted || session.onCallUsage == nil || (call != "" && call == lastCall) {
+			return
+		}
+		lastCall = call
+		session.onCallUsage(usage)
+	}
 	for {
 		var line []byte
 		var err error
@@ -617,6 +634,7 @@ func (session *ClaudeSession) readFrames(output io.Reader) {
 				if report != nil {
 					report(snapshot)
 				}
+				tellCallUsage(decoded)
 				session.stateMutex.Lock()
 				var woken bool = session.wokenTurnRunning
 				session.stateMutex.Unlock()
