@@ -4,7 +4,7 @@
 // Package opencode runs OpenCode behind the agent contract: one `opencode serve` per
 // session, on a loopback port of its own, behind a per-session
 // password, reading a configuration the starter writes for the bot
-// (BotDevTeam's docs/opencode-harness-design.md).
+// (README.md).
 //
 // The package owns the server process to the end, as subprocess does: stop
 // ends the whole process group, gracefully first, and removes the
@@ -38,7 +38,7 @@ const (
 	// with the per-session password as its password.
 	serverUsername string = "opencode"
 	// passwordVariable is the variable OpenCode reads the server's password
-	// from (v2.5.1; BotDevTeam's docs/opencode-harness-design.md §Checked on v2.5.1).
+	// from (README.md §Checked on v2.5.1).
 	passwordVariable string = "OPENCODE_PASSWORD"
 	// apiTimeout bounds one request other than the event stream.
 	serverTimeout time.Duration = 5 * time.Second

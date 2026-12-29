@@ -1,8 +1,7 @@
 // The session's event stream, folded into a turn: each text block, tool
 // call and failed call becomes a step, in order; the final answer is the
 // text blocks of the last assistant message; thinking and context tokens
-// come from the steps' usage (AC10; BotDevTeam's docs/opencode-harness-design.md
-// §How it works).
+// come from the steps' usage (AC10; README.md).
 
 package opencode
 

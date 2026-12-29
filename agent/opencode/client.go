@@ -1,6 +1,6 @@
 // The HTTP API of one OpenCode server: each request carries the server's
 // basic authentication, and its JSON answer is read back
-// (BotDevTeam's docs/opencode-harness-design.md §How it works).
+// (README.md).
 
 package opencode
 

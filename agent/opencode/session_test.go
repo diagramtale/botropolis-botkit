@@ -1,7 +1,6 @@
 // Tests of the OpenCode starter and session against a fake OpenCode HTTP
 // server: recorded event streams mapped to turns, and the session's
-// controls (AC10, AC11; BotDevTeam's docs/opencode-harness-design.md §Acceptance
-// criteria).
+// controls (AC10, README.md §Acceptance criteria; BotDevTeam's AC11).
 
 package opencode
 

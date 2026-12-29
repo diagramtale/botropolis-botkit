@@ -2,7 +2,7 @@
 // for this machine downloaded, checked against its SHA-256 and unpacked
 // into devteam's folder; one whose checksum differs deleted and never run;
 // the copies devteam installed found and the old ones removed (AC20;
-// BotDevTeam's docs/opencode-harness-design.md §Installing OpenCode).
+// README.md §Acceptance criteria).
 
 package opencode
 

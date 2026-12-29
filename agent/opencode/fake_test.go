@@ -1,7 +1,6 @@
 // A fake OpenCode HTTP server for this package's tests: the API surface
 // devteam uses, behind the password the server was started with, never a
-// mock of the client this package owns (BotDevTeam's docs/opencode-harness-design.md
-// §How it works).
+// mock of the client this package owns (README.md).
 
 package opencode
 
