@@ -90,6 +90,7 @@ which also calls its launcher package's `ForgetPrograms` after
 - A turn ends with `session.execution.succeeded`; `.failed` and
   `.interrupted` end it failed, and so does an event that cannot be read.
 - The event stream is global: an event naming another session is ignored.
+- `OnCallUsage` is not told yet.
 - `Interrupt`, `SwitchModel` and `HasConversation` are the session's
   `interrupt`, `model` and `context` routes. `Usage` reports no plan usage,
   its API being experimental: it returns `ErrUsageNotSupported`, and

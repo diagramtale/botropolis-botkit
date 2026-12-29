@@ -770,6 +770,12 @@ origin, with the turn's progress as it changes; `Interrupt`, `Stop`,
 of the working folder; turns the agent runs by itself to
 `OnUnaskedTurn`.
 
+`OnCallUsage` tells a session's caller the tokens of each call the
+agent makes to its model, for devteam's Status widget figures. botkit
+reports them, rather than devteam reading Claude Code's session logs:
+CobbleStamp (BotDevTeam #441). Claude Code tells them; Codex and
+OpenCode do not yet.
+
 #### Codex
 
 `codex app-server` runs in the session's working folder with the

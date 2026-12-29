@@ -39,7 +39,7 @@ sign-in, `accounts.go` a launcher's account outside a session.
   would not do it: Codex merges it with `config.toml` and removes no
   server. Otherwise the sandbox is
   `workspace-write`. `Lean` and `BashGuard` have no Codex counterpart
-  and are ignored.
+  and are ignored. `OnCallUsage` is not told yet.
 - Every approval the server asks for is declined, and every question to
   a person answered with nothing (`mcpServer/elicitation/request`
   declined, `item/tool/requestUserInput` no answers); any other request

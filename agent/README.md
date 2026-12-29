@@ -37,6 +37,11 @@ keeps it; `UsageReader` reads the plan's usage, its `UsageLimit`s
 carrying their `Kind` and, for a per-model limit, their `Model`, and a
 read that fails says why with `ErrNoAnswer` or `ErrLauncherMissing`.
 
+A request's `OnCallUsage` is told the tokens of each call the agent makes
+to its model in the main conversation, once per call, as `CallUsage`: its
+input, cache writes, cache reads and output. A harness that cannot tell
+them yet tells none, saying so in its README.
+
 A request `LockedDown` starts a session with none of the agent's own
 tools (shell, files, web, sub-agents), no tool server but its
 `ToolServer`, and none of its launcher profile's own settings: what a
