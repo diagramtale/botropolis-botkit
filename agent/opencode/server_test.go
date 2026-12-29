@@ -1,7 +1,7 @@
 // Tests of one session's OpenCode server against a fake OpenCode HTTP
 // server: the command and environment it is started with, the
 // configuration written for it, read back by its raw keys, its password,
-// and its end (AC7, AC8, AC16; BotDevTeam's docs/opencode-harness-design.md
+// and its end (AC7, AC8, AC16; README.md
 // §Acceptance criteria).
 
 package opencode

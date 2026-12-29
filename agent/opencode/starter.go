@@ -1,6 +1,6 @@
 // The OpenCode starter: one session per server, its conversation created
 // at the bot's working folder and its event stream opened
-// (BotDevTeam's docs/opencode-harness-design.md §How it works).
+// (README.md).
 
 package opencode
 
@@ -31,7 +31,7 @@ var ErrSessionEnded error = ErrServerEnded
 
 // ErrUsageNotSupported is returned by Usage: OpenCode's usage API is
 // experimental, so plan usage is not reported, and status leaves its usage
-// lines out (BotDevTeam's docs/opencode-harness-design.md).
+// lines out (README.md).
 var ErrUsageNotSupported error = errors.New("opencode: plan usage is not reported")
 
 // defaultProgram is the program a request naming no launcher runs.

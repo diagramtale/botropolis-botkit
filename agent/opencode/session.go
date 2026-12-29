@@ -1,6 +1,6 @@
 // One running OpenCode session: the conversation in a server the starter
 // started, the event stream it is driven by, and the controls the agent
-// contract offers (BotDevTeam's docs/opencode-harness-design.md §Contract mapping).
+// contract offers (README.md).
 
 package opencode
 
@@ -211,7 +211,7 @@ func (session *OpenCodeSession) Interrupt(callContext context.Context) error {
 // compaction, and returns when it finishes, when its context ends, or when the
 // session is interrupted or stops. OpenCode's compaction takes no
 // instructions, so instructions go unused and the session compacts plainly
-// (BotDevTeam's docs/opencode-harness-design.md §Checked on v2.5.1).
+// (README.md §Checked on v2.5.1).
 func (session *OpenCodeSession) Compact(callContext context.Context, instructions string) error {
 	session.stateMutex.Lock()
 	if session.compactionDone != nil {

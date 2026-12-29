@@ -1,6 +1,6 @@
 // Compacting and steering an OpenCode session: the agent contract's optional
-// Compactor and Steerer over the fake server (AC9's compact and steer rows;
-// BotDevTeam's docs/opencode-harness-design.md §Contract mapping).
+// Compactor and Steerer over the fake server (BotDevTeam's AC9, its compact
+// and steer controls; README.md).
 
 package opencode
 

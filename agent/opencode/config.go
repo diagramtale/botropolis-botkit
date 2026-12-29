@@ -3,7 +3,7 @@
 // instructions, and the permissions that auto-approve a bot's tools, refuse
 // what its BashGuard refuses, or lock a session down. It is written under
 // the provider's folder, never in the bot's worktree (AC7, AC8, AC16;
-// BotDevTeam's docs/opencode-harness-design.md §The bot's tools).
+// README.md).
 
 package opencode
 
