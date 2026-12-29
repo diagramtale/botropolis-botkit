@@ -43,6 +43,9 @@ type CodexStarter struct {
 	// Launchers resolves a request's Launcher into its command and
 	// environment; nil is agent.PlainLaunchers.
 	Launchers agent.Launchers
+	// AutoReview asks Codex to review eligible actions for the bot.
+	// Locked-down sessions always keep approvals disabled.
+	AutoReview bool
 	// launch starts the server; nil starts the command through
 	// subprocess.Start. Tests replace it with a fake app-server.
 	launch launchServer
@@ -102,7 +105,7 @@ func (starter CodexStarter) Start(request agent.SessionRequest) (agent.Session, 
 	var cancel context.CancelFunc
 	callContext, cancel = context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
-	err = session.open(callContext, request)
+	err = session.open(callContext, request, starter.AutoReview)
 	if err != nil {
 		session.Stop()
 		var ended error = server.process.Wait()

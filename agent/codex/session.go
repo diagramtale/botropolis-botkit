@@ -94,6 +94,7 @@ type threadParameters struct {
 	DeveloperInstructions string `json:"developerInstructions,omitempty"`
 	Model                 string `json:"model,omitempty"`
 	ApprovalPolicy        string `json:"approvalPolicy"`
+	ApprovalsReviewer     string `json:"approvalsReviewer,omitempty"`
 	Sandbox               string `json:"sandbox"`
 	// Configuration overrides Codex's configuration for the thread.
 	Configuration map[string]any `json:"config,omitempty"`
@@ -109,7 +110,7 @@ type threadAnswer struct {
 
 // open makes the handshake, then starts the thread, or resumes the
 // folder's newest on Continue, starting one when there is none.
-func (session *CodexSession) open(callContext context.Context, request agent.SessionRequest) error {
+func (session *CodexSession) open(callContext context.Context, request agent.SessionRequest, autoReview bool) error {
 	var err error = handshake(callContext, session.link)
 	if err != nil {
 		return err
@@ -120,6 +121,10 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 		Model:                 request.Model,
 		ApprovalPolicy:        "never",
 		Sandbox:               sandboxOf(request),
+	}
+	if autoReview && !request.LockedDown {
+		parameters.ApprovalPolicy = "on-request"
+		parameters.ApprovalsReviewer = "auto_review"
 	}
 	if request.LockedDown || request.StrictMCP {
 		var foreign []string

@@ -19,7 +19,7 @@ sign-in, `accounts.go` a launcher's account outside a session.
 - A session is one thread. `Start` makes the handshake (`initialize`,
   `initialized`), then `thread/start` with the request's working
   folder, `Instructions` as the developer instructions, `Model`,
-  approvals `never` and the sandbox; with `Continue`, `thread/list`
+  the sandbox and approval settings. With `Continue`, `thread/list`
   finds the folder's newest unarchived thread and `thread/resume` takes
   it up, or a thread is started when there is none. A start that fails
   stops the server and says why.
@@ -40,8 +40,12 @@ sign-in, `accounts.go` a launcher's account outside a session.
   server. Otherwise the sandbox is
   `workspace-write`. `Lean` and `BashGuard` have no Codex counterpart
   and are ignored. `OnCallUsage` is not told yet.
-- Every approval the server asks for is declined, and every question to
-  a person answered with nothing (`mcpServer/elicitation/request`
+- New and resumed threads use `approvalPolicy = "never"` by default.
+  With `CodexStarter.AutoReview`, both use `approvalPolicy = "on-request"`
+  and `approvalsReviewer = "auto_review"` so Codex reviews eligible
+  actions itself. `LockedDown` always keeps `never`.
+- The bot declines any approval the server still sends it and leaves
+  questions to a person unanswered (`mcpServer/elicitation/request`
   declined, `item/tool/requestUserInput` no answers); any other request
   of the server's is refused as not supported.
 - `Ask` is `turn/start` with the question, the model and `Effort`. A

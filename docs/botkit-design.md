@@ -783,8 +783,14 @@ request's environment, the tool server and `MCPServers` given as
 `-c mcp_servers.<name>…` overrides. The session sends `initialize`,
 then `thread/start` (or, on `Continue`, `thread/resume` of the folder's
 newest thread from `thread/list`), with the instructions as the
-thread's developer instructions and the model when one is named. Each
-`Ask` is a `turn/start`; the turn's `item/started` and
+thread's developer instructions and the model when one is named.
+A starter can opt into Codex's automatic review for both new and resumed
+threads with `CodexStarter.AutoReview`. A bot has no human at the
+terminal to answer approval prompts. Codex can review eligible actions
+itself, including MCP calls. The default and every `LockedDown` session
+keep `never`.
+
+Each `Ask` is a `turn/start`. The turn's `item/started` and
 `item/completed` notifications become its `Steps` (agent messages as
 text, MCP and command calls as tool calls, failed calls as tool
 failures), and `turn/completed` ends it with the last agent message as
@@ -1082,7 +1088,9 @@ launchers run Codex is not part of this task.
     the turn's steps in order and its final text, a failed turn as
     failed; `Interrupt`, `Steer`, `Compact`, `SwitchModel`, `Status`,
     `Usage` and the MCP sign-in each sending its request; an approval
-    refused; a `LockedDown` session read-only with no MCP server but
+    sent to the bot refused, automatic review requested on start and
+    resume only when opted in, a `LockedDown` session read-only with
+    approvals disabled and no MCP server but
     the request's; and `Stop` ending the process. A live test, run by
     hand with Codex signed in, asks a real session one question, and
     another shows a `LockedDown` session on a Codex home whose
