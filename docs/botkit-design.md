@@ -536,6 +536,33 @@ conversation, message or emoji is refused before any call; a refusal is
 a `MessagesRefused` by its code, also `not_found`, `not_yours`,
 `too_large` and `rate_limited`.
 
+### Taking turns on the bot's own Mac
+
+Botropolis task 21 (freechat's `docs/computer-use-design.md`, *Bots
+taking turns on their own Mac*): several bots on one Mac take turns at
+its screen, each turn opened with a `wait` and a `lease`, used and
+closed. A third-party bot running there takes its turns as devteam's
+bots do, through its person's `Session`: botkit's `Session` gaining the
+`desktop_*` calls on the bot's own account was approved by CobbleStamp
+in freechat #2171, as that design's criterion 8. The calls go to the
+bot's own account, never the person's: the Mac is the bot's.
+
+```go
+turn, err := session.OpenDesktop(ctx, botkit.DesktopTurn{Wait: 30 * time.Second, Lease: 10 * time.Minute})
+shot, err := turn.Call(ctx, "desktop_screenshot", json.RawMessage(`{"display": 1}`))
+err = turn.Close(ctx)
+```
+
+Each runs `botropolis capabilities call <bot> <bot> desktop_*`, its
+arguments on standard input, answered by the bot's own `listen
+--computer-use` on that Mac. `Wait` is whole seconds in line before the
+open is refused `busy` (0 at once, `WaitForTurn` until its turn, asked
+with no `wait`), and the open is given up 2 minutes past it; `Lease` is
+the turn's length, 0 until `Close`. Every other call names the session
+for the bot and is given 2 minutes. A refusal is a `DesktopRefused`
+naming its code alone (`busy`, `session_ended`, `refused`, …), never
+the words around it, which may quote typed text.
+
 ### Event handlers by type
 
 ```go
@@ -1124,6 +1151,19 @@ launchers run Codex is not part of this task.
     completion stalling nothing and two waits on one sign-in getting
     its one outcome; a cancel ending the sign-in as Codex reports it;
     and a refused handshake stopping the server.
+
+28. Turns on the bot's own Mac: tests against the fake account show
+    `OpenDesktop` asking `desktop_open` on the bot's own account with
+    its wait and lease in seconds, none with `WaitForTurn` and no
+    lease, a call naming the session beside its arguments, `Close`
+    closing it, and `busy` and `session_ended` kept by their codes; a
+    wrong turn or call refused before any call. Tests against the
+    stand-in CLI show the call's arguments, typed text among them, on
+    standard input alone, a refusal's words in no error, and an open
+    given up past its limit; an open answering no session refused, and
+    parts of seconds cut from a wait and a lease raised to 1. Tests:
+    `desktop_test.go`,
+    `internal/botropolis/command_line_test.go`.
 
 ## Open
 

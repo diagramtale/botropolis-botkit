@@ -74,6 +74,13 @@ type account struct {
 	// set is refused messagesRefusal's code.
 	messagesAnswers map[string]json.RawMessage
 	messagesRefusal string
+	// desktopCalls are the desktop_* calls made: "<account> <capability>
+	// <arguments> <limit>".
+	desktopCalls []string
+	// desktopAnswers are what each desktop_* capability answers; one not
+	// set is refused desktopRefusal's code.
+	desktopAnswers map[string]json.RawMessage
+	desktopRefusal string
 	// history is what Latest gives beside the bot's sends, by person.
 	history map[string][]botropolis.HistoryMessage
 	// preaccepted are the acceptances Preaccept made, "<person> for <seconds>".
@@ -143,6 +150,20 @@ func (bot *account) CallMessages(_ context.Context, person string, capability st
 	var found bool
 	if answer, found = bot.messagesAnswers[capability]; !found {
 		return nil, MessagesRefused{Code: bot.messagesRefusal}
+	}
+	return answer, nil
+}
+
+// CallDesktop records the call, and answers what desktopAnswers holds
+// for its capability, or refuses it.
+func (bot *account) CallDesktop(_ context.Context, self string, capability string, arguments json.RawMessage, limit time.Duration) (json.RawMessage, error) {
+	bot.lock.Lock()
+	defer bot.lock.Unlock()
+	bot.desktopCalls = append(bot.desktopCalls, fmt.Sprintf("%s %s %s %s", self, capability, arguments, limit))
+	var answer json.RawMessage
+	var found bool
+	if answer, found = bot.desktopAnswers[capability]; !found {
+		return nil, DesktopRefused{Code: bot.desktopRefusal}
 	}
 	return answer, nil
 }

@@ -485,6 +485,52 @@ func TestAMessagesCallGoesInTheDirectChatItsArgumentsOnStandardInput(test *testi
 	}
 }
 
+// TestADesktopCallGoesToTheBotItselfItsArgumentsOnStandardInput calls
+// one of the bot's own desktop_*: its account named as both the
+// conversation and the account called, its arguments, typed text among
+// them, on standard input alone, its result given back; then one
+// refused, kept by its code alone, the words of the refusal nowhere in
+// the error.
+func TestADesktopCallGoesToTheBotItselfItsArgumentsOnStandardInput(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "digest", "p")
+	var result json.RawMessage
+	var err error
+	if result, err = commandLine.CallDesktop(context.Background(), "bot-1", "desktop_type", json.RawMessage(`{"session":"s1","text":"typed secret"}`), 0); err != nil {
+		test.Fatal(err)
+	}
+	if string(result) != `{"capability":"desktop_type"}` {
+		test.Errorf("result %s", result)
+	}
+	var arguments string = recorded(test, "arguments")
+	if arguments != "capabilities call bot-1 bot-1 desktop_type --args - --profile digest\n" {
+		test.Errorf("arguments %q", arguments)
+	}
+	if !strings.Contains(recorded(test, "input"), "typed secret") {
+		test.Error("the arguments did not go on standard input")
+	}
+	test.Setenv("STAND_IN_DESKTOP_REFUSED", "session_ended")
+	_, err = commandLine.CallDesktop(context.Background(), "bot-1", "desktop_open", json.RawMessage(`{"wait":5}`), time.Minute)
+	var refused DesktopRefused
+	if !errors.As(err, &refused) || refused.Code != "session_ended" {
+		test.Fatalf("got %v", err)
+	}
+	if strings.Contains(err.Error(), "typed private words") {
+		test.Errorf("the refusal's words are in the error: %v", err)
+	}
+}
+
+// TestADesktopOpenIsGivenUpPastItsLimit gives an open waiting its turn
+// a limit shorter than the CLI takes: it is given up, saying so.
+func TestADesktopOpenIsGivenUpPastItsLimit(test *testing.T) {
+	var commandLine BotropolisCommandLine = NewBotropolisCommandLine(standIn(test), "digest", "p")
+	test.Setenv("STAND_IN_SLOW", "desktop_open")
+	var err error
+	_, err = commandLine.CallDesktop(context.Background(), "bot-1", "desktop_open", json.RawMessage(`{}`), 50*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "no answer within 50ms") {
+		test.Fatalf("got %v", err)
+	}
+}
+
 // TestCapabilitiesListsThePersonsCapabilitiesWithTheirBundles runs
 // `capabilities <person>` and reads each line, a bundle's command with
 // its bundle and a built-in one with none.
