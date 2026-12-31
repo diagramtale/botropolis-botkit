@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -214,9 +215,46 @@ func (session *CodexSession) fittedEffort(callContext context.Context, model str
 	return EffortFor(models, model, wanted)
 }
 
+type workspaceLimits struct {
+	Network            *bool `json:"network_access"`
+	ExcludeTemporary   bool  `json:"exclude_slash_tmp"`
+	ExcludeEnvironment bool  `json:"exclude_tmpdir_env_var"`
+}
+
+// Check both the path supplied to Codex and its resolved location.
+func withinProject(folder, project string) bool {
+	var absolute string
+	var err error
+	absolute, err = filepath.Abs(folder)
+	if err != nil {
+		return true
+	}
+	var resolved string
+	resolved, err = filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return true
+	}
+	var canonical string
+	canonical, err = filepath.EvalSymlinks(project)
+	if err != nil {
+		canonical = filepath.Clean(project)
+	}
+	var relative string
+	relative, err = filepath.Rel(project, absolute)
+	if err == nil && filepath.IsLocal(relative) {
+		return true
+	}
+	relative, err = filepath.Rel(canonical, resolved)
+	return err == nil && filepath.IsLocal(relative)
+}
+
 // threadConfiguration holds the explicit settings that a thread override
 // could otherwise replace. Approval policies may also be granular objects.
 type threadConfiguration struct {
+	Projects map[string]struct {
+		Trust string `json:"trust_level"`
+	} `json:"projects"`
+	Workspace   workspaceLimits            `json:"sandbox_workspace_write"`
 	Approval    any                        `json:"approval_policy"`
 	Reviewer    string                     `json:"approvals_reviewer"`
 	Sandbox     string                     `json:"sandbox_mode"`
@@ -224,9 +262,21 @@ type threadConfiguration struct {
 	Servers     map[string]json.RawMessage `json:"mcp_servers"`
 }
 
-func (configuration *threadConfiguration) checkUnattended() error {
+func (configuration *threadConfiguration) checkUnattended(folder string, layer bool) error {
 	if configuration == nil {
 		return errors.New("codex: missing configuration for unattended session")
+	}
+	// The merged object fills in network_access=false even when omitted.
+	// Only raw active layers identify an explicit workspace limit.
+	var workspace *workspaceLimits = &configuration.Workspace
+	if layer && ((workspace.Network != nil && !*workspace.Network) || workspace.ExcludeTemporary || workspace.ExcludeEnvironment) {
+		return errors.New("codex: sandbox_workspace_write restricts unattended access")
+	}
+	var project string
+	for project = range configuration.Projects {
+		if configuration.Projects[project].Trust == "untrusted" && withinProject(folder, project) {
+			return errors.New("codex: untrusted project restricts unattended access")
+		}
 	}
 	switch {
 	case configuration.Sandbox != "" && configuration.Sandbox != "danger-full-access":
@@ -260,7 +310,7 @@ func (session *CodexSession) checkConfiguration(callContext context.Context, req
 		return nil, err
 	}
 	if unattended {
-		if err = answer.Configuration.checkUnattended(); err != nil {
+		if err = answer.Configuration.checkUnattended(request.WorkingFolder, false); err != nil {
 			return nil, err
 		}
 		// A project layer must not mask a restriction from the user.
@@ -270,7 +320,7 @@ func (session *CodexSession) checkConfiguration(callContext context.Context, req
 		var index int
 		for index = range answer.Layers {
 			if answer.Layers[index].Disabled == nil {
-				if err = answer.Layers[index].Configuration.checkUnattended(); err != nil {
+				if err = answer.Layers[index].Configuration.checkUnattended(request.WorkingFolder, true); err != nil {
 					return nil, err
 				}
 			}

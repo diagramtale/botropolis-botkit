@@ -108,6 +108,13 @@ stops startup, even when a project setting masks it. A server that cannot
 supply the layers also stops startup. These checks cover existing profiles
 on upgrade (`TestUnattendedPreflight`).
 
+An untrusted project covering the working folder also stops startup.
+In any active `sandbox_workspace_write` layer, explicit `network_access = false`,
+`exclude_slash_tmp = true` or `exclude_tmpdir_env_var = true` takes precedence
+even without a sandbox mode. BotKit reads raw layers to distinguish these
+settings from server defaults. Disabled layers and unrelated projects do
+not restrict the session.
+
 Both thread methods request `danger-full-access`, `approvalPolicy = "never"`
 and `approvalsReviewer = "user"` to prevent inherited automatic review.
 The server must confirm all three before a turn can run. An older server

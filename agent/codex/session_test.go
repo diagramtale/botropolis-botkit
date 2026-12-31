@@ -738,8 +738,13 @@ func TestUnattendedConflictAndLockdown(test *testing.T) {
 func TestUnattendedPreflight(test *testing.T) {
 	var resume bool
 	for _, resume = range []bool{false, true} {
+		var folder string = test.TempDir()
 		var settings map[string]any
 		for _, settings = range []map[string]any{
+			{"projects": map[string]any{folder: map[string]string{"trust_level": "untrusted"}}},
+			{"sandbox_workspace_write": map[string]bool{"network_access": false}},
+			{"sandbox_workspace_write": map[string]bool{"exclude_slash_tmp": true}},
+			{"sandbox_workspace_write": map[string]bool{"exclude_tmpdir_env_var": true}},
 			{"sandbox_mode": "read-only"}, {"sandbox_mode": "workspace-write"},
 			{"approval_policy": "on-request"}, {"approval_policy": map[string]any{"granular": true}},
 			{"approvals_reviewer": "auto_review"}, {"default_permissions": ":read-only"},
@@ -749,11 +754,16 @@ func TestUnattendedPreflight(test *testing.T) {
 				var fake *fakeAppServer = newFakeAppServer(test)
 				fake.threads = []string{"existing"}
 				fake.configuration = settings
+				fake.policyLayers = []any{map[string]any{"config": settings}}
 				if masked {
-					fake.configuration = map[string]any{"sandbox_mode": "danger-full-access", "approval_policy": "never"}
-					fake.policyLayers = []any{map[string]any{"config": settings}}
+					fake.configuration = map[string]any{
+						"sandbox_mode": "danger-full-access", "approval_policy": "never",
+						"projects":                map[string]any{folder: map[string]string{"trust_level": "trusted"}},
+						"sandbox_workspace_write": map[string]bool{"network_access": true, "exclude_slash_tmp": false, "exclude_tmpdir_env_var": false},
+					}
+					fake.policyLayers = append(fake.policyLayers, map[string]any{"config": fake.configuration})
 				}
-				var request agent.SessionRequest = botRequest(test.TempDir())
+				var request agent.SessionRequest = botRequest(folder)
 				request.Continue = resume
 				request.StrictMCP = resume
 				var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
@@ -790,5 +800,49 @@ func TestUnattendedDenialStops(test *testing.T) {
 				test.Fatalf("resume %t, missing %s: %v", resume, missing, err)
 			}
 		}
+	}
+}
+
+// TestUnattendedConfigurationFailure requires a complete policy before either thread method.
+func TestUnattendedConfigurationFailure(test *testing.T) {
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		var reply map[string]any
+		for _, reply = range []map[string]any{
+			nil, {"config": map[string]any{}}, {"config": map[string]any{}, "layers": nil},
+			{"layers": []any{}}, {"config": map[string]any{}, "layers": []any{map[string]any{}}},
+		} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			fake.configurationReply = reply
+			fake.denyRead = reply == nil
+			fake.threads = []string{"existing"}
+			var request agent.SessionRequest = botRequest(test.TempDir())
+			request.Continue = resume
+			var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+			var err error
+			_, err = starter.Start(request)
+			if err == nil || len(fake.requests("config/read")) != 1 || len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 0 {
+				test.Fatalf("resume %t, reply %v: %v", resume, reply, err)
+			}
+		}
+	}
+}
+
+// TestUnattendedInactiveRestrictions distinguishes defaults and unrelated policy from active restrictions.
+func TestUnattendedInactiveRestrictions(test *testing.T) {
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.threads = []string{"existing"}
+		fake.threadPolicy = fullAccessAnswer()
+		var request agent.SessionRequest = botRequest(test.TempDir())
+		request.Continue = resume
+		var projects map[string]any = map[string]any{test.TempDir(): map[string]string{"trust_level": "untrusted"}, request.WorkingFolder: map[string]string{"trust_level": "trusted"}}
+		fake.configuration = map[string]any{"projects": projects, "sandbox_workspace_write": map[string]bool{"network_access": false}}
+		fake.policyLayers = []any{
+			map[string]any{"config": map[string]any{"projects": projects, "sandbox_workspace_write": map[string]bool{"exclude_slash_tmp": false}}},
+			map[string]any{"disabledReason": "inactive", "config": map[string]string{"sandbox_mode": "read-only"}},
+		}
+		startWith(test, fake, request, CodexStarter{Unattended: true})
 	}
 }

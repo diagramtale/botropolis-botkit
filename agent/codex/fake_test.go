@@ -62,10 +62,12 @@ type fakeAppServer struct {
 	// failStart makes thread/start fail.
 	failStart bool
 	// threadPolicy supplies the effective policy reported by the server.
-	threadPolicy  map[string]any
-	configuration map[string]any
-	policyLayers  []any
-	denyThread    bool
+	threadPolicy       map[string]any
+	configuration      map[string]any
+	policyLayers       []any
+	configurationReply map[string]any
+	denyRead           bool
+	denyThread         bool
 	// account is account/read's account, nil when signed out.
 	account map[string]any
 	// models are model/list's models, two to a page; nil answers none.
@@ -271,6 +273,14 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 			{"name": "broken", "authStatus": "unsupported", "runtimeStatus": "failed", "tools": map[string]any{}, "toolsError": "exited"},
 		}, "nextCursor": nil}
 	case "config/read":
+		if fake.denyRead {
+			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32000, "message": "read denied"}})
+			return
+		}
+		if fake.configurationReply != nil {
+			result = fake.configurationReply
+			break
+		}
 		var settings map[string]any = map[string]any{"mcp_servers": map[string]any{
 			"botropolis": map[string]any{"command": "/opt/bot/tools"},
 			"github":     map[string]any{"url": "https://example.com/mcp"},
