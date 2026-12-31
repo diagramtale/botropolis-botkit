@@ -137,9 +137,9 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 		parameters.ApprovalPolicy = "on-request"
 		parameters.ApprovalsReviewer = "auto_review"
 	}
-	if request.LockedDown || request.StrictMCP {
+	if unattended || request.LockedDown || request.StrictMCP {
 		var foreign []string
-		foreign, err = session.foreignServers(callContext, request)
+		foreign, err = session.checkConfiguration(callContext, request, unattended)
 		if err != nil {
 			return err
 		}
@@ -214,20 +214,72 @@ func (session *CodexSession) fittedEffort(callContext context.Context, model str
 	return EffortFor(models, model, wanted)
 }
 
-// foreignServers are the MCP servers Codex's own configuration gives the
-// request's folder, its config.toml's and its project's, that are not the
-// request's own: the tool server, and MCPServers for a session not locked
-// down. A locked-down or StrictMCP session turns them off for its thread,
-// as `-c mcp_servers={}` merges with config.toml and removes none.
-func (session *CodexSession) foreignServers(callContext context.Context, request agent.SessionRequest) ([]string, error) {
-	var answer struct {
-		Configuration struct {
-			Servers map[string]json.RawMessage `json:"mcp_servers"`
-		} `json:"config"`
+// threadConfiguration holds the explicit settings that a thread override
+// could otherwise replace. Approval policies may also be granular objects.
+type threadConfiguration struct {
+	Approval    any                        `json:"approval_policy"`
+	Reviewer    string                     `json:"approvals_reviewer"`
+	Sandbox     string                     `json:"sandbox_mode"`
+	Permissions string                     `json:"default_permissions"`
+	Servers     map[string]json.RawMessage `json:"mcp_servers"`
+}
+
+func (configuration *threadConfiguration) checkUnattended() error {
+	if configuration == nil {
+		return errors.New("codex: missing configuration for unattended session")
 	}
-	var err error = session.link.call(callContext, "config/read", map[string]any{"cwd": request.WorkingFolder}, &answer)
+	switch {
+	case configuration.Sandbox != "" && configuration.Sandbox != "danger-full-access":
+		return errors.New("codex: sandbox_mode restricts unattended access")
+	case configuration.Approval != nil && configuration.Approval != "never":
+		return errors.New("codex: approval_policy restricts unattended access")
+	case configuration.Reviewer != "" && configuration.Reviewer != "user":
+		return errors.New("codex: approvals_reviewer conflicts with unattended access")
+	case configuration.Permissions != "" && configuration.Permissions != ":danger-full-access":
+		return errors.New("codex: cannot override default_permissions for unattended access")
+	}
+	return nil
+}
+
+// checkConfiguration checks explicit policy before a thread is opened and
+// returns the foreign servers that locked-down and strict sessions disable.
+func (session *CodexSession) checkConfiguration(callContext context.Context, request agent.SessionRequest, unattended bool) ([]string, error) {
+	var answer struct {
+		Configuration *threadConfiguration `json:"config"`
+		Layers        []struct {
+			Configuration *threadConfiguration `json:"config"`
+			Disabled      *string              `json:"disabledReason"`
+		} `json:"layers"`
+	}
+	var parameters map[string]any = map[string]any{"cwd": request.WorkingFolder}
+	if unattended {
+		parameters["includeLayers"] = true
+	}
+	var err error = session.link.call(callContext, "config/read", parameters, &answer)
 	if err != nil {
 		return nil, err
+	}
+	if answer.Configuration == nil {
+		return nil, errors.New("codex: config/read returned no configuration")
+	}
+	if unattended {
+		if err = answer.Configuration.checkUnattended(); err != nil {
+			return nil, err
+		}
+		// A project layer must not mask a restriction from the user.
+		if answer.Layers == nil {
+			return nil, errors.New("codex: config/read omitted policy layers")
+		}
+		for _, layer := range answer.Layers {
+			if layer.Disabled == nil {
+				if err = layer.Configuration.checkUnattended(); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	if !request.LockedDown && !request.StrictMCP {
+		return nil, nil
 	}
 	var foreign []string
 	var name string

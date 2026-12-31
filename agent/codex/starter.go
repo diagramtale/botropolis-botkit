@@ -154,7 +154,7 @@ func launchProcess(command *exec.Cmd) (launchedServer, error) {
 // not locked down, gets MCPServers too. A locked-down session also turns
 // off Codex's apps, web search and browser and computer use. The MCP
 // servers of Codex's own configuration are turned off for the thread
-// instead (session.go, foreignServers), as an override cannot remove them.
+// instead (session.go, checkConfiguration), as an override cannot remove them.
 func arguments(request agent.SessionRequest) []string {
 	var collected []string = []string{"app-server"}
 	var override func(key string, value any) = func(key string, value any) {

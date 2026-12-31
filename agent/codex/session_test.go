@@ -391,12 +391,14 @@ func TestTheMCPSignInListsReloadsAndSignsIn(test *testing.T) {
 func TestEveryApprovalIsRefused(test *testing.T) {
 	checkApprovalRefusals(test, CodexStarter{})
 	checkApprovalRefusals(test, CodexStarter{AutoReview: true})
+	checkApprovalRefusals(test, CodexStarter{Unattended: true})
 }
 
 // Even with automatic review, a request reaching the bot is for a human.
 func checkApprovalRefusals(test *testing.T, starter CodexStarter) {
 	test.Helper()
 	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.threadPolicy = fullAccessAnswer()
 	startWith(test, fake, botRequest(test.TempDir()), starter)
 	var cases map[string]string = map[string]string{
 		"item/commandExecution/requestApproval": `{"decision":"decline"}`,
@@ -729,5 +731,59 @@ func TestUnattendedConflictAndLockdown(test *testing.T) {
 	var sent []map[string]any = fake.requests("thread/start")
 	if len(sent) != 1 || sent[0]["sandbox"] != "read-only" || sent[0]["approvalPolicy"] != "never" || sent[0]["approvalsReviewer"] != nil {
 		test.Fatalf("locked down: %v", sent)
+	}
+}
+
+// TestUnattendedPreflight protects existing profiles before either thread RPC.
+func TestUnattendedPreflight(test *testing.T) {
+	for _, resume := range []bool{false, true} {
+		for _, settings := range []map[string]any{
+			{"sandbox_mode": "read-only"}, {"sandbox_mode": "workspace-write"},
+			{"approval_policy": "on-request"}, {"approval_policy": map[string]any{"granular": true}},
+			{"approvals_reviewer": "auto_review"}, {"default_permissions": ":read-only"},
+		} {
+			for _, masked := range []bool{false, true} {
+				var fake *fakeAppServer = newFakeAppServer(test)
+				fake.threads = []string{"existing"}
+				fake.configuration = settings
+				if masked {
+					fake.configuration = map[string]any{"sandbox_mode": "danger-full-access", "approval_policy": "never"}
+					fake.policyLayers = []any{map[string]any{"config": settings}}
+				}
+				var request agent.SessionRequest = botRequest(test.TempDir())
+				request.Continue = resume
+				request.StrictMCP = resume
+				var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+				var err error
+				_, err = starter.Start(request)
+				var reads []map[string]any = fake.requests("config/read")
+				if err == nil || len(reads) != 1 || reads[0]["includeLayers"] != true || reads[0]["cwd"] != request.WorkingFolder ||
+					len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 0 {
+					test.Fatalf("resume %t, masked %t, settings %v: %v, reads %v", resume, masked, settings, err, reads)
+				}
+			}
+		}
+	}
+}
+
+// TestUnattendedDenialStops checks that no incomplete or denied session runs.
+func TestUnattendedDenialStops(test *testing.T) {
+	for _, resume := range []bool{false, true} {
+		for _, missing := range []string{"approvalPolicy", "approvalsReviewer", "sandbox", "denied"} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			fake.threads = []string{"existing"}
+			fake.threadPolicy = fullAccessAnswer()
+			delete(fake.threadPolicy, missing)
+			fake.denyThread = missing == "denied"
+			var request agent.SessionRequest = botRequest(test.TempDir())
+			request.Continue = resume
+			var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+			var err error
+			_, err = starter.Start(request)
+			if err == nil || (fake.denyThread && !strings.Contains(err.Error(), "managed denial")) ||
+				len(fake.requests("turn/start")) != 0 || len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 1 {
+				test.Fatalf("resume %t, missing %s: %v", resume, missing, err)
+			}
+		}
 	}
 }
