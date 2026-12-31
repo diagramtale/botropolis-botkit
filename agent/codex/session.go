@@ -259,9 +259,6 @@ func (session *CodexSession) checkConfiguration(callContext context.Context, req
 	if err != nil {
 		return nil, err
 	}
-	if answer.Configuration == nil {
-		return nil, errors.New("codex: config/read returned no configuration")
-	}
 	if unattended {
 		if err = answer.Configuration.checkUnattended(); err != nil {
 			return nil, err
@@ -270,15 +267,16 @@ func (session *CodexSession) checkConfiguration(callContext context.Context, req
 		if answer.Layers == nil {
 			return nil, errors.New("codex: config/read omitted policy layers")
 		}
-		for _, layer := range answer.Layers {
-			if layer.Disabled == nil {
-				if err = layer.Configuration.checkUnattended(); err != nil {
+		var index int
+		for index = range answer.Layers {
+			if answer.Layers[index].Disabled == nil {
+				if err = answer.Layers[index].Configuration.checkUnattended(); err != nil {
 					return nil, err
 				}
 			}
 		}
 	}
-	if !request.LockedDown && !request.StrictMCP {
+	if answer.Configuration == nil || (!request.LockedDown && !request.StrictMCP) {
 		return nil, nil
 	}
 	var foreign []string

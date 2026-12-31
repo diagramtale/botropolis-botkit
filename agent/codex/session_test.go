@@ -736,13 +736,16 @@ func TestUnattendedConflictAndLockdown(test *testing.T) {
 
 // TestUnattendedPreflight protects existing profiles before either thread RPC.
 func TestUnattendedPreflight(test *testing.T) {
-	for _, resume := range []bool{false, true} {
-		for _, settings := range []map[string]any{
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		var settings map[string]any
+		for _, settings = range []map[string]any{
 			{"sandbox_mode": "read-only"}, {"sandbox_mode": "workspace-write"},
 			{"approval_policy": "on-request"}, {"approval_policy": map[string]any{"granular": true}},
 			{"approvals_reviewer": "auto_review"}, {"default_permissions": ":read-only"},
 		} {
-			for _, masked := range []bool{false, true} {
+			var masked bool
+			for _, masked = range []bool{false, true} {
 				var fake *fakeAppServer = newFakeAppServer(test)
 				fake.threads = []string{"existing"}
 				fake.configuration = settings
@@ -768,8 +771,10 @@ func TestUnattendedPreflight(test *testing.T) {
 
 // TestUnattendedDenialStops checks that no incomplete or denied session runs.
 func TestUnattendedDenialStops(test *testing.T) {
-	for _, resume := range []bool{false, true} {
-		for _, missing := range []string{"approvalPolicy", "approvalsReviewer", "sandbox", "denied"} {
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		var missing string
+		for _, missing = range []string{"approvalPolicy", "approvalsReviewer", "sandbox", "denied"} {
 			var fake *fakeAppServer = newFakeAppServer(test)
 			fake.threads = []string{"existing"}
 			fake.threadPolicy = fullAccessAnswer()
