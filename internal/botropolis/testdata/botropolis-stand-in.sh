@@ -7,7 +7,9 @@
 #   capabilities call ... <capability> ...  prints {"request":"request-<capability>"}; a
 #                                           messages_* prints {"result":{"capability":"<capability>"}},
 #                                           or, with $STAND_IN_MESSAGES_REFUSED set, fails as the CLI
-#                                           does, `botropolis: <that code>: <words>`
+#                                           does, `botropolis: <that code>: <words>`; a desktop_*
+#                                           prints {"result":{"capability":"<capability>"}}, or,
+#                                           with $STAND_IN_DESKTOP_REFUSED set, fails the same way
 #   capabilities <account>                  prints $STAND_IN_CAPABILITIES (a file), or nothing
 #   cancel <request>                        prints {"request":"<request>"}
 #   inbox --follow                          records its process ID in `inbox-processes`,
@@ -93,6 +95,11 @@ case "$1" in
       messages_*)
         if [ -n "$STAND_IN_MESSAGES_REFUSED" ]; then
           echo "botropolis: $STAND_IN_MESSAGES_REFUSED: private refusal words" >&2; exit 1
+        fi
+        printf '{"result":{"capability":"%s"}}\n' "$5" ;;
+      desktop_*)
+        if [ -n "$STAND_IN_DESKTOP_REFUSED" ]; then
+          echo "botropolis: $STAND_IN_DESKTOP_REFUSED: typed private words" >&2; exit 1
         fi
         printf '{"result":{"capability":"%s"}}\n' "$5" ;;
       *) printf '{"request":"request-%s"}\n' "$5" ;;

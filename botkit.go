@@ -155,6 +155,7 @@ type botAccount interface {
 	CallCapability(callContext context.Context, person string, capability string, arguments json.RawMessage) (string, error)
 	Capabilities(callContext context.Context, person string) ([]botropolis.Capability, error)
 	CallMessages(callContext context.Context, person string, capability string, arguments json.RawMessage) (json.RawMessage, error)
+	CallDesktop(callContext context.Context, self string, capability string, arguments json.RawMessage, limit time.Duration) (json.RawMessage, error)
 	Cancel(callContext context.Context, request string) error
 	Latest(callContext context.Context, person string, count int) ([]botropolis.HistoryMessage, error)
 	TracesFrom(callContext context.Context, person string, author string, count int) ([]botropolis.HistoryMessage, error)
