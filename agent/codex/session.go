@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -245,7 +246,34 @@ func withinProject(folder, project string) bool {
 		return true
 	}
 	relative, err = filepath.Rel(canonical, resolved)
-	return err == nil && filepath.IsLocal(relative)
+	if err == nil && filepath.IsLocal(relative) {
+		return true
+	}
+	// A volume can resolve different spellings to the same directory.
+	// Compare identities without folding case on case-sensitive volumes.
+	var identity os.FileInfo
+	identity, err = os.Stat(project)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	return hasAncestor(absolute, identity) || (resolved != absolute && hasAncestor(resolved, identity))
+}
+
+func hasAncestor(folder string, project os.FileInfo) bool {
+	for {
+		var current os.FileInfo
+		var err error
+		current, err = os.Stat(folder)
+		if err != nil || os.SameFile(current, project) {
+			// Do not grant access if we cannot establish the folder's identity.
+			return true
+		}
+		var parent string = filepath.Dir(folder)
+		if parent == folder {
+			return false
+		}
+		folder = parent
+	}
 }
 
 // threadConfiguration holds the explicit settings that a thread override
@@ -297,8 +325,8 @@ func (session *CodexSession) checkConfiguration(callContext context.Context, req
 	var answer struct {
 		Configuration *threadConfiguration `json:"config"`
 		Layers        []struct {
-			Configuration *threadConfiguration `json:"config"`
-			Disabled      *string              `json:"disabledReason"`
+			Configuration json.RawMessage `json:"config"`
+			Disabled      *string         `json:"disabledReason"`
 		} `json:"layers"`
 	}
 	var parameters map[string]any = map[string]any{"cwd": request.WorkingFolder}
@@ -319,10 +347,15 @@ func (session *CodexSession) checkConfiguration(callContext context.Context, req
 		}
 		var index int
 		for index = range answer.Layers {
-			if answer.Layers[index].Disabled == nil {
-				if err = answer.Layers[index].Configuration.checkUnattended(request.WorkingFolder, true); err != nil {
-					return nil, err
-				}
+			if answer.Layers[index].Disabled != nil {
+				continue
+			}
+			var active *threadConfiguration
+			if err = json.Unmarshal(answer.Layers[index].Configuration, &active); err != nil {
+				return nil, fmt.Errorf("codex: reading active configuration layer: %w", err)
+			}
+			if err = active.checkUnattended(request.WorkingFolder, true); err != nil {
+				return nil, err
 			}
 		}
 	}

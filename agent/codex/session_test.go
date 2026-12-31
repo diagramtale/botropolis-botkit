@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -810,7 +812,10 @@ func TestUnattendedConfigurationFailure(test *testing.T) {
 		var reply map[string]any
 		for _, reply = range []map[string]any{
 			nil, {"config": map[string]any{}}, {"config": map[string]any{}, "layers": nil},
-			{"layers": []any{}}, {"config": map[string]any{}, "layers": []any{map[string]any{}}},
+			{"layers": []any{}}, {"config": nil, "layers": []any{}},
+			{"config": map[string]any{}, "layers": []any{map[string]any{}}},
+			{"config": map[string]any{}, "layers": []any{map[string]any{"config": nil}}},
+			{"config": map[string]any{}, "layers": []any{map[string]any{"config": invalidWorkspaceSettings()}}},
 		} {
 			var fake *fakeAppServer = newFakeAppServer(test)
 			fake.configurationReply = reply
@@ -842,7 +847,82 @@ func TestUnattendedInactiveRestrictions(test *testing.T) {
 		fake.policyLayers = []any{
 			map[string]any{"config": map[string]any{"projects": projects, "sandbox_workspace_write": map[string]bool{"exclude_slash_tmp": false}}},
 			map[string]any{"disabledReason": "inactive", "config": map[string]string{"sandbox_mode": "read-only"}},
+			map[string]any{"disabledReason": "inactive", "config": invalidWorkspaceSettings()},
 		}
 		startWith(test, fake, request, CodexStarter{Unattended: true})
+	}
+}
+
+func invalidWorkspaceSettings() map[string]any {
+	return map[string]any{"sandbox_workspace_write": map[string]string{"network_access": "invalid"}}
+}
+
+// TestUnattendedProjectAliases checks real directory identities on both kinds of volume.
+func TestUnattendedProjectAliases(test *testing.T) {
+	var root string = test.TempDir()
+	var project string = filepath.Join(root, "ReviewedProject")
+	var alternate string = filepath.Join(root, "reviewedproject")
+	var link string = filepath.Join(root, "alias")
+	var err error = os.Mkdir(project, 0700)
+	if err != nil {
+		test.Fatal(err)
+	}
+	err = os.Mkdir(alternate, 0700)
+	if err != nil && !os.IsExist(err) {
+		test.Fatal(err)
+	}
+	var sameDirectory bool = os.IsExist(err)
+	test.Logf("case variants share directory: %t", sameDirectory)
+	err = os.Symlink(project, link)
+	if err != nil {
+		test.Fatal(err)
+	}
+	var path string
+	var restricted bool
+	for path, restricted = range map[string]bool{alternate: sameDirectory, link: true, project: true, test.TempDir(): false} {
+		var child string = filepath.Join(path, "child")
+		if err = os.MkdirAll(child, 0700); err != nil {
+			test.Fatal(err)
+		}
+		var folder string
+		for _, folder = range []string{path, child} {
+			var masked bool
+			for _, masked = range []bool{false, true} {
+				var resume bool
+				for _, resume = range []bool{false, true} {
+					checkProjectAccess(test, project, folder, restricted, masked, resume)
+				}
+			}
+		}
+	}
+}
+
+func checkProjectAccess(test *testing.T, project, folder string, restricted, masked, resume bool) {
+	test.Helper()
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.threads = []string{"existing"}
+	fake.threadPolicy = fullAccessAnswer()
+	var settings map[string]any = map[string]any{"projects": map[string]any{project: map[string]string{"trust_level": "untrusted"}}}
+	fake.configuration = settings
+	fake.policyLayers = []any{map[string]any{"config": settings}}
+	if masked {
+		fake.configuration = map[string]any{"projects": map[string]any{project: map[string]string{"trust_level": "trusted"}}}
+		fake.policyLayers = append(fake.policyLayers, map[string]any{"config": fake.configuration})
+	}
+	var request agent.SessionRequest = botRequest(folder)
+	request.Continue = resume
+	var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+	if !restricted {
+		startWith(test, fake, request, starter)
+		return
+	}
+	var session agent.Session
+	var err error
+	session, err = starter.Start(request)
+	if session != nil {
+		session.Stop()
+	}
+	if err == nil || !strings.Contains(err.Error(), "untrusted project") || len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 0 {
+		test.Fatalf("folder %s masked %t resume %t: %v", folder, masked, resume, err)
 	}
 }
