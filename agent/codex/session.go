@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/diagramtale/botropolis-botkit/agent"
@@ -254,7 +255,8 @@ func withinProject(folder, project string) bool {
 	var identity os.FileInfo
 	identity, err = os.Stat(project)
 	if err != nil {
-		return !os.IsNotExist(err)
+		// A stale project cannot exist below a regular file.
+		return !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR)
 	}
 	return hasAncestor(absolute, identity) || (resolved != absolute && hasAncestor(resolved, identity))
 }

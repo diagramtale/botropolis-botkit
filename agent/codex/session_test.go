@@ -914,6 +914,14 @@ func checkProjectAccess(test *testing.T, project, folder string, restricted, mas
 	var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
 	if !restricted {
 		startWith(test, fake, request, starter)
+		var method string = "thread/start"
+		if resume {
+			method = "thread/resume"
+		}
+		var calls []map[string]any = fake.requests(method)
+		if len(calls) != 1 || (resume && calls[0]["threadId"] != "existing") {
+			test.Fatalf("expected %s for %s, got %v", method, folder, calls)
+		}
 		return
 	}
 	var session agent.Session
@@ -924,5 +932,23 @@ func checkProjectAccess(test *testing.T, project, folder string, restricted, mas
 	}
 	if err == nil || !strings.Contains(err.Error(), "untrusted project") || len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 0 {
 		test.Fatalf("folder %s masked %t resume %t: %v", folder, masked, resume, err)
+	}
+}
+
+// TestUnattendedStaleProject permits unrelated work after a directory becomes a file.
+func TestUnattendedStaleProject(test *testing.T) {
+	var root string = test.TempDir()
+	var former string = filepath.Join(root, "Former")
+	var work string = filepath.Join(root, "Work")
+	var err error = os.WriteFile(former, nil, 0600)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if err = os.Mkdir(work, 0700); err != nil {
+		test.Fatal(err)
+	}
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		checkProjectAccess(test, filepath.Join(former, "Repo"), work, false, false, resume)
 	}
 }
