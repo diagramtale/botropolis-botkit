@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -391,12 +393,14 @@ func TestTheMCPSignInListsReloadsAndSignsIn(test *testing.T) {
 func TestEveryApprovalIsRefused(test *testing.T) {
 	checkApprovalRefusals(test, CodexStarter{})
 	checkApprovalRefusals(test, CodexStarter{AutoReview: true})
+	checkApprovalRefusals(test, CodexStarter{Unattended: true})
 }
 
 // Even with automatic review, a request reaching the bot is for a human.
 func checkApprovalRefusals(test *testing.T, starter CodexStarter) {
 	test.Helper()
 	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.threadPolicy = fullAccessAnswer()
 	startWith(test, fake, botRequest(test.TempDir()), starter)
 	var cases map[string]string = map[string]string{
 		"item/commandExecution/requestApproval": `{"decision":"decline"}`,
@@ -666,5 +670,285 @@ func TestATurnStartResultNamingNoTurnFailsTheAsk(test *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "turn/start") {
 			test.Errorf("with result %v, Ask gave %v, want an error naming turn/start", answer, err)
 		}
+	}
+}
+
+// TestUnattendedThreads checks both thread methods and the server filter.
+func TestUnattendedThreads(test *testing.T) {
+	var method string
+	for _, method = range []string{"thread/start", "thread/resume"} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.threads = []string{"existing"}
+		fake.threadPolicy = fullAccessAnswer()
+		var request agent.SessionRequest = botRequest(test.TempDir())
+		request.StrictMCP = true
+		request.Continue = method == "thread/resume"
+		startWith(test, fake, request, CodexStarter{Unattended: true})
+		var sent []map[string]any = fake.requests(method)
+		if len(sent) != 1 || sent[0]["approvalPolicy"] != "never" || sent[0]["approvalsReviewer"] != "user" ||
+			sent[0]["sandbox"] != "danger-full-access" || !reflect.DeepEqual(sent[0]["config"], map[string]any{"mcp_servers.machine.enabled": false, "mcp_servers.github.enabled": false}) {
+			test.Fatalf("%s sent %v", method, sent)
+		}
+		test.Logf("%s confirmed %v", method, fake.threadPolicy)
+	}
+}
+
+func fullAccessAnswer() map[string]any {
+	return map[string]any{"approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": map[string]any{"type": "dangerFullAccess"}}
+}
+
+// TestUnattendedRestrictions checks that policy mismatches stop before a turn.
+func TestUnattendedRestrictions(test *testing.T) {
+	var field string
+	var value any
+	for field, value = range map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "auto_review", "sandbox": map[string]any{"type": "workspaceWrite"}} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.threads = []string{"existing"}
+		fake.threadPolicy = fullAccessAnswer()
+		fake.threadPolicy[field] = value
+		var request agent.SessionRequest = botRequest(test.TempDir())
+		request.Continue = field == "sandbox"
+		var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+		var err error
+		_, err = starter.Start(request)
+		if err == nil || !strings.Contains(err.Error(), "did not confirm") || len(fake.requests("turn/start")) != 0 ||
+			len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 1 {
+			test.Fatalf("unexpected handling of restricted %s: %v", field, err)
+		}
+	}
+}
+
+// TestUnattendedConflictAndLockdown checks precedence before a turn.
+func TestUnattendedConflictAndLockdown(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var starter CodexStarter = CodexStarter{Unattended: true, AutoReview: true, launch: fake.launch}
+	var request agent.SessionRequest = botRequest(test.TempDir())
+	var err error
+	_, err = starter.Start(request)
+	if err == nil || !strings.Contains(err.Error(), "cannot use automatic review") {
+		test.Fatalf("conflict: %v", err)
+	}
+	request.LockedDown = true
+	startWith(test, fake, request, starter)
+	var sent []map[string]any = fake.requests("thread/start")
+	if len(sent) != 1 || sent[0]["sandbox"] != "read-only" || sent[0]["approvalPolicy"] != "never" || sent[0]["approvalsReviewer"] != nil {
+		test.Fatalf("locked down: %v", sent)
+	}
+}
+
+// TestUnattendedPreflight protects existing profiles before either thread RPC.
+func TestUnattendedPreflight(test *testing.T) {
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		var folder string = test.TempDir()
+		var settings map[string]any
+		for _, settings = range []map[string]any{
+			{"projects": map[string]any{folder: map[string]string{"trust_level": "untrusted"}}},
+			{"sandbox_workspace_write": map[string]bool{"network_access": false}},
+			{"sandbox_workspace_write": map[string]bool{"exclude_slash_tmp": true}},
+			{"sandbox_workspace_write": map[string]bool{"exclude_tmpdir_env_var": true}},
+			{"sandbox_mode": "read-only"}, {"sandbox_mode": "workspace-write"},
+			{"approval_policy": "on-request"}, {"approval_policy": map[string]any{"granular": true}},
+			{"approvals_reviewer": "auto_review"}, {"default_permissions": ":read-only"},
+		} {
+			var masked bool
+			for _, masked = range []bool{false, true} {
+				var fake *fakeAppServer = newFakeAppServer(test)
+				fake.threads = []string{"existing"}
+				fake.configuration = settings
+				fake.policyLayers = []any{map[string]any{"config": settings}}
+				if masked {
+					fake.configuration = map[string]any{
+						"sandbox_mode": "danger-full-access", "approval_policy": "never",
+						"projects":                map[string]any{folder: map[string]string{"trust_level": "trusted"}},
+						"sandbox_workspace_write": map[string]bool{"network_access": true, "exclude_slash_tmp": false, "exclude_tmpdir_env_var": false},
+					}
+					fake.policyLayers = append(fake.policyLayers, map[string]any{"config": fake.configuration})
+				}
+				var request agent.SessionRequest = botRequest(folder)
+				request.Continue = resume
+				request.StrictMCP = resume
+				var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+				var err error
+				_, err = starter.Start(request)
+				var reads []map[string]any = fake.requests("config/read")
+				if err == nil || len(reads) != 1 || reads[0]["includeLayers"] != true || reads[0]["cwd"] != request.WorkingFolder ||
+					len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 0 {
+					test.Fatalf("resume %t, masked %t, settings %v: %v, reads %v", resume, masked, settings, err, reads)
+				}
+			}
+		}
+	}
+}
+
+// TestUnattendedDenialStops checks that no incomplete or denied session runs.
+func TestUnattendedDenialStops(test *testing.T) {
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		var missing string
+		for _, missing = range []string{"approvalPolicy", "approvalsReviewer", "sandbox", "denied"} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			fake.threads = []string{"existing"}
+			fake.threadPolicy = fullAccessAnswer()
+			delete(fake.threadPolicy, missing)
+			fake.denyThread = missing == "denied"
+			var request agent.SessionRequest = botRequest(test.TempDir())
+			request.Continue = resume
+			var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+			var err error
+			_, err = starter.Start(request)
+			if err == nil || (fake.denyThread && !strings.Contains(err.Error(), "managed denial")) ||
+				len(fake.requests("turn/start")) != 0 || len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 1 {
+				test.Fatalf("resume %t, missing %s: %v", resume, missing, err)
+			}
+		}
+	}
+}
+
+// TestUnattendedConfigurationFailure requires a complete policy before either thread method.
+func TestUnattendedConfigurationFailure(test *testing.T) {
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		var reply map[string]any
+		for _, reply = range []map[string]any{
+			nil, {"config": map[string]any{}}, {"config": map[string]any{}, "layers": nil},
+			{"layers": []any{}}, {"config": nil, "layers": []any{}},
+			{"config": map[string]any{}, "layers": []any{map[string]any{}}},
+			{"config": map[string]any{}, "layers": []any{map[string]any{"config": nil}}},
+			{"config": map[string]any{}, "layers": []any{map[string]any{"config": invalidWorkspaceSettings()}}},
+		} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			fake.configurationReply = reply
+			fake.denyRead = reply == nil
+			fake.threads = []string{"existing"}
+			var request agent.SessionRequest = botRequest(test.TempDir())
+			request.Continue = resume
+			var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+			var err error
+			_, err = starter.Start(request)
+			if err == nil || len(fake.requests("config/read")) != 1 || len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 0 {
+				test.Fatalf("resume %t, reply %v: %v", resume, reply, err)
+			}
+		}
+	}
+}
+
+// TestUnattendedInactiveRestrictions distinguishes defaults and unrelated policy from active restrictions.
+func TestUnattendedInactiveRestrictions(test *testing.T) {
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.threads = []string{"existing"}
+		fake.threadPolicy = fullAccessAnswer()
+		var request agent.SessionRequest = botRequest(test.TempDir())
+		request.Continue = resume
+		var projects map[string]any = map[string]any{test.TempDir(): map[string]string{"trust_level": "untrusted"}, request.WorkingFolder: map[string]string{"trust_level": "trusted"}}
+		fake.configuration = map[string]any{"projects": projects, "sandbox_workspace_write": map[string]bool{"network_access": false}}
+		fake.policyLayers = []any{
+			map[string]any{"config": map[string]any{"projects": projects, "sandbox_workspace_write": map[string]bool{"exclude_slash_tmp": false}}},
+			map[string]any{"disabledReason": "inactive", "config": map[string]string{"sandbox_mode": "read-only"}},
+			map[string]any{"disabledReason": "inactive", "config": invalidWorkspaceSettings()},
+		}
+		startWith(test, fake, request, CodexStarter{Unattended: true})
+	}
+}
+
+func invalidWorkspaceSettings() map[string]any {
+	return map[string]any{"sandbox_workspace_write": map[string]string{"network_access": "invalid"}}
+}
+
+// TestUnattendedProjectAliases checks real directory identities on both kinds of volume.
+func TestUnattendedProjectAliases(test *testing.T) {
+	var root string = test.TempDir()
+	var project string = filepath.Join(root, "ReviewedProject")
+	var alternate string = filepath.Join(root, "reviewedproject")
+	var link string = filepath.Join(root, "alias")
+	var err error = os.Mkdir(project, 0700)
+	if err != nil {
+		test.Fatal(err)
+	}
+	err = os.Mkdir(alternate, 0700)
+	if err != nil && !os.IsExist(err) {
+		test.Fatal(err)
+	}
+	var sameDirectory bool = os.IsExist(err)
+	test.Logf("case variants share directory: %t", sameDirectory)
+	err = os.Symlink(project, link)
+	if err != nil {
+		test.Fatal(err)
+	}
+	var path string
+	var restricted bool
+	for path, restricted = range map[string]bool{alternate: sameDirectory, link: true, project: true, test.TempDir(): false} {
+		var child string = filepath.Join(path, "child")
+		if err = os.MkdirAll(child, 0700); err != nil {
+			test.Fatal(err)
+		}
+		var folder string
+		for _, folder = range []string{path, child} {
+			var masked bool
+			for _, masked = range []bool{false, true} {
+				var resume bool
+				for _, resume = range []bool{false, true} {
+					checkProjectAccess(test, project, folder, restricted, masked, resume)
+				}
+			}
+		}
+	}
+}
+
+func checkProjectAccess(test *testing.T, project, folder string, restricted, masked, resume bool) {
+	test.Helper()
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.threads = []string{"existing"}
+	fake.threadPolicy = fullAccessAnswer()
+	var settings map[string]any = map[string]any{"projects": map[string]any{project: map[string]string{"trust_level": "untrusted"}}}
+	fake.configuration = settings
+	fake.policyLayers = []any{map[string]any{"config": settings}}
+	if masked {
+		fake.configuration = map[string]any{"projects": map[string]any{project: map[string]string{"trust_level": "trusted"}}}
+		fake.policyLayers = append(fake.policyLayers, map[string]any{"config": fake.configuration})
+	}
+	var request agent.SessionRequest = botRequest(folder)
+	request.Continue = resume
+	var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+	if !restricted {
+		startWith(test, fake, request, starter)
+		var method string = "thread/start"
+		if resume {
+			method = "thread/resume"
+		}
+		var calls []map[string]any = fake.requests(method)
+		if len(calls) != 1 || (resume && calls[0]["threadId"] != "existing") {
+			test.Fatalf("expected %s for %s, got %v", method, folder, calls)
+		}
+		return
+	}
+	var session agent.Session
+	var err error
+	session, err = starter.Start(request)
+	if session != nil {
+		session.Stop()
+	}
+	if err == nil || !strings.Contains(err.Error(), "untrusted project") || len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 0 {
+		test.Fatalf("folder %s masked %t resume %t: %v", folder, masked, resume, err)
+	}
+}
+
+// TestUnattendedStaleProject permits unrelated work after a directory becomes a file.
+func TestUnattendedStaleProject(test *testing.T) {
+	var root string = test.TempDir()
+	var former string = filepath.Join(root, "Former")
+	var work string = filepath.Join(root, "Work")
+	var err error = os.WriteFile(former, nil, 0600)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if err = os.Mkdir(work, 0700); err != nil {
+		test.Fatal(err)
+	}
+	var resume bool
+	for _, resume = range []bool{false, true} {
+		checkProjectAccess(test, filepath.Join(former, "Repo"), work, false, false, resume)
 	}
 }

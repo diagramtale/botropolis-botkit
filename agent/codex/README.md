@@ -38,7 +38,7 @@ sign-in, `accounts.go` a launcher's account outside a session.
   so it never starts and is listed as `disabled`. A `-c mcp_servers={}`
   would not do it: Codex merges it with `config.toml` and removes no
   server. Otherwise the sandbox is
-  `workspace-write`. `Lean` and `BashGuard` have no Codex counterpart
+  `workspace-write` except for [unattended sessions](#unattended-sessions). `Lean` and `BashGuard` have no Codex counterpart
   and are ignored. `OnCallUsage` is not told yet.
 - New and resumed threads use `approvalPolicy = "never"` by default.
   With `CodexStarter.AutoReview`, both use `approvalPolicy = "on-request"`
@@ -95,3 +95,34 @@ sign-in, `accounts.go` a launcher's account outside a session.
 played from a turn recorded from Codex 0.156.1 (`testdata/`);
 `live_session_test.go` against real Codex, only when `BOTKIT_LIVE_CODEX`
 names a launcher, since it spends the account's usage.
+
+## Unattended sessions
+
+Only set `CodexStarter.Unattended` for trusted workloads. It allows
+commands to modify files outside the workspace and access the network
+subject to OS and managed policy. The zero value retains the rules above.
+Before either thread request the adapter reads the folder's configuration
+and active layers. An explicit `sandbox_mode`, `approval_policy`,
+`approvals_reviewer` or `default_permissions` incompatible with full access
+stops startup, even when a project setting masks it. A server that cannot
+supply the layers also stops startup. These checks cover existing profiles
+on upgrade (`TestUnattendedPreflight`).
+
+An untrusted project covering the working folder also stops startup.
+In any active `sandbox_workspace_write` layer, explicit `network_access = false`,
+`exclude_slash_tmp = true` or `exclude_tmpdir_env_var = true` takes precedence
+even without a sandbox mode. BotKit reads raw layers to distinguish these
+settings from server defaults. Disabled layers and unrelated projects do
+not restrict the session.
+
+Both thread methods request `danger-full-access`, `approvalPolicy = "never"`
+and `approvalsReviewer = "user"` to prevent inherited automatic review.
+The server must confirm all three before a turn can run. An older server
+that omits a field or a managed policy that changes one stops startup.
+The adapter never grants a pending approval or retries a denial
+(`TestEveryApprovalIsRefused` and `TestUnattendedDenialStops`).
+
+`LockedDown` wins. Otherwise combining this with `AutoReview` is an error.
+`StrictMCP` continues filtering servers. Account operations do not open
+threads. The `TestUnattended` tests exercise both RPCs, conflicting
+settings, lockdown, filtering and restricted effective policies.

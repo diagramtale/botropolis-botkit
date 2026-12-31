@@ -815,7 +815,11 @@ A starter can opt into Codex's automatic review for both new and resumed
 threads with `CodexStarter.AutoReview`. A bot has no human at the
 terminal to answer approval prompts. Codex can review eligible actions
 itself, including MCP calls. The default and every `LockedDown` session
-keep `never`.
+keep `never`. Trusted callers that need commands outside the workspace
+without prompts can select [unattended sessions](../agent/codex/README.md#unattended-sessions)
+on the starter. A message cannot set the policy. Both thread methods
+must confirm the requested access before a turn (`TestUnattendedThreads`,
+`TestUnattendedRestrictions`, `TestUnattendedConflictAndLockdown`).
 
 Each `Ask` is a `turn/start`. The turn's `item/started` and
 `item/completed` notifications become its `Steps` (agent messages as

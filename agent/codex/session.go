@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/diagramtale/botropolis-botkit/agent"
@@ -102,6 +105,11 @@ type threadParameters struct {
 
 // threadAnswer is thread/start's and thread/resume's answer.
 type threadAnswer struct {
+	ApprovalPolicy    any    `json:"approvalPolicy"`
+	ApprovalsReviewer string `json:"approvalsReviewer"`
+	Sandbox           struct {
+		Type string `json:"type"`
+	} `json:"sandbox"`
 	Thread struct {
 		Identifier string `json:"id"`
 	} `json:"thread"`
@@ -110,7 +118,7 @@ type threadAnswer struct {
 
 // open makes the handshake, then starts the thread, or resumes the
 // folder's newest on Continue, starting one when there is none.
-func (session *CodexSession) open(callContext context.Context, request agent.SessionRequest, autoReview bool) error {
+func (session *CodexSession) open(callContext context.Context, request agent.SessionRequest, starter CodexStarter) error {
 	var err error = handshake(callContext, session.link)
 	if err != nil {
 		return err
@@ -122,13 +130,19 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 		ApprovalPolicy:        "never",
 		Sandbox:               sandboxOf(request),
 	}
-	if autoReview && !request.LockedDown {
+	var unattended bool = starter.Unattended && !request.LockedDown
+	if unattended {
+		parameters.Sandbox = "danger-full-access"
+		// Some accounts default to auto_review even when the reviewer is omitted.
+		parameters.ApprovalsReviewer = "user"
+	}
+	if starter.AutoReview && !request.LockedDown {
 		parameters.ApprovalPolicy = "on-request"
 		parameters.ApprovalsReviewer = "auto_review"
 	}
-	if request.LockedDown || request.StrictMCP {
+	if unattended || request.LockedDown || request.StrictMCP {
 		var foreign []string
-		foreign, err = session.foreignServers(callContext, request)
+		foreign, err = session.checkConfiguration(callContext, request, unattended)
 		if err != nil {
 			return err
 		}
@@ -156,6 +170,10 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	err = session.link.call(callContext, method, parameters, &answer)
 	if err != nil {
 		return err
+	}
+	if unattended && (answer.ApprovalPolicy != "never" || answer.ApprovalsReviewer != "user" || answer.Sandbox.Type != "dangerFullAccess") {
+		return fmt.Errorf("codex: %s did not confirm unattended policy (approval %v, reviewer %q, sandbox %q)",
+			method, answer.ApprovalPolicy, answer.ApprovalsReviewer, answer.Sandbox.Type)
 	}
 	if answer.Thread.Identifier == "" {
 		return fmt.Errorf("codex: %s answered no thread", method)
@@ -199,20 +217,152 @@ func (session *CodexSession) fittedEffort(callContext context.Context, model str
 	return EffortFor(models, model, wanted)
 }
 
-// foreignServers are the MCP servers Codex's own configuration gives the
-// request's folder, its config.toml's and its project's, that are not the
-// request's own: the tool server, and MCPServers for a session not locked
-// down. A locked-down or StrictMCP session turns them off for its thread,
-// as `-c mcp_servers={}` merges with config.toml and removes none.
-func (session *CodexSession) foreignServers(callContext context.Context, request agent.SessionRequest) ([]string, error) {
-	var answer struct {
-		Configuration struct {
-			Servers map[string]json.RawMessage `json:"mcp_servers"`
-		} `json:"config"`
+type workspaceLimits struct {
+	Network            *bool `json:"network_access"`
+	ExcludeTemporary   bool  `json:"exclude_slash_tmp"`
+	ExcludeEnvironment bool  `json:"exclude_tmpdir_env_var"`
+}
+
+// Check both the path supplied to Codex and its resolved location.
+func withinProject(folder, project string) bool {
+	var absolute string
+	var err error
+	absolute, err = filepath.Abs(folder)
+	if err != nil {
+		return true
 	}
-	var err error = session.link.call(callContext, "config/read", map[string]any{"cwd": request.WorkingFolder}, &answer)
+	var resolved string
+	resolved, err = filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return true
+	}
+	var canonical string
+	canonical, err = filepath.EvalSymlinks(project)
+	if err != nil {
+		canonical = filepath.Clean(project)
+	}
+	var relative string
+	relative, err = filepath.Rel(project, absolute)
+	if err == nil && filepath.IsLocal(relative) {
+		return true
+	}
+	relative, err = filepath.Rel(canonical, resolved)
+	if err == nil && filepath.IsLocal(relative) {
+		return true
+	}
+	// A volume can resolve different spellings to the same directory.
+	// Compare identities without folding case on case-sensitive volumes.
+	var identity os.FileInfo
+	identity, err = os.Stat(project)
+	if err != nil {
+		// A stale project cannot exist below a regular file.
+		return !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR)
+	}
+	return hasAncestor(absolute, identity) || (resolved != absolute && hasAncestor(resolved, identity))
+}
+
+func hasAncestor(folder string, project os.FileInfo) bool {
+	for {
+		var current os.FileInfo
+		var err error
+		current, err = os.Stat(folder)
+		if err != nil || os.SameFile(current, project) {
+			// Do not grant access if we cannot establish the folder's identity.
+			return true
+		}
+		var parent string = filepath.Dir(folder)
+		if parent == folder {
+			return false
+		}
+		folder = parent
+	}
+}
+
+// threadConfiguration holds the explicit settings that a thread override
+// could otherwise replace. Approval policies may also be granular objects.
+type threadConfiguration struct {
+	Projects map[string]struct {
+		Trust string `json:"trust_level"`
+	} `json:"projects"`
+	Workspace   workspaceLimits            `json:"sandbox_workspace_write"`
+	Approval    any                        `json:"approval_policy"`
+	Reviewer    string                     `json:"approvals_reviewer"`
+	Sandbox     string                     `json:"sandbox_mode"`
+	Permissions string                     `json:"default_permissions"`
+	Servers     map[string]json.RawMessage `json:"mcp_servers"`
+}
+
+func (configuration *threadConfiguration) checkUnattended(folder string, layer bool) error {
+	if configuration == nil {
+		return errors.New("codex: missing configuration for unattended session")
+	}
+	// The merged object fills in network_access=false even when omitted.
+	// Only raw active layers identify an explicit workspace limit.
+	var workspace *workspaceLimits = &configuration.Workspace
+	if layer && ((workspace.Network != nil && !*workspace.Network) || workspace.ExcludeTemporary || workspace.ExcludeEnvironment) {
+		return errors.New("codex: sandbox_workspace_write restricts unattended access")
+	}
+	var project string
+	for project = range configuration.Projects {
+		if configuration.Projects[project].Trust == "untrusted" && withinProject(folder, project) {
+			return errors.New("codex: untrusted project restricts unattended access")
+		}
+	}
+	switch {
+	case configuration.Sandbox != "" && configuration.Sandbox != "danger-full-access":
+		return errors.New("codex: sandbox_mode restricts unattended access")
+	case configuration.Approval != nil && configuration.Approval != "never":
+		return errors.New("codex: approval_policy restricts unattended access")
+	case configuration.Reviewer != "" && configuration.Reviewer != "user":
+		return errors.New("codex: approvals_reviewer conflicts with unattended access")
+	case configuration.Permissions != "" && configuration.Permissions != ":danger-full-access":
+		return errors.New("codex: cannot override default_permissions for unattended access")
+	}
+	return nil
+}
+
+// checkConfiguration checks explicit policy before a thread is opened and
+// returns the foreign servers that locked-down and strict sessions disable.
+func (session *CodexSession) checkConfiguration(callContext context.Context, request agent.SessionRequest, unattended bool) ([]string, error) {
+	var answer struct {
+		Configuration *threadConfiguration `json:"config"`
+		Layers        []struct {
+			Configuration json.RawMessage `json:"config"`
+			Disabled      *string         `json:"disabledReason"`
+		} `json:"layers"`
+	}
+	var parameters map[string]any = map[string]any{"cwd": request.WorkingFolder}
+	if unattended {
+		parameters["includeLayers"] = true
+	}
+	var err error = session.link.call(callContext, "config/read", parameters, &answer)
 	if err != nil {
 		return nil, err
+	}
+	if unattended {
+		if err = answer.Configuration.checkUnattended(request.WorkingFolder, false); err != nil {
+			return nil, err
+		}
+		// A project layer must not mask a restriction from the user.
+		if answer.Layers == nil {
+			return nil, errors.New("codex: config/read omitted policy layers")
+		}
+		var index int
+		for index = range answer.Layers {
+			if answer.Layers[index].Disabled != nil {
+				continue
+			}
+			var active *threadConfiguration
+			if err = json.Unmarshal(answer.Layers[index].Configuration, &active); err != nil {
+				return nil, fmt.Errorf("codex: reading active configuration layer: %w", err)
+			}
+			if err = active.checkUnattended(request.WorkingFolder, true); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if answer.Configuration == nil || (!request.LockedDown && !request.StrictMCP) {
+		return nil, nil
 	}
 	var foreign []string
 	var name string
@@ -230,7 +380,7 @@ func (session *CodexSession) foreignServers(callContext context.Context, request
 }
 
 // sandboxOf is the sandbox a request's session runs in: read-only when
-// locked down, the working folder writable otherwise.
+// locked down, the working folder writable by default.
 func sandboxOf(request agent.SessionRequest) string {
 	if request.LockedDown {
 		return "read-only"

@@ -61,6 +61,13 @@ type fakeAppServer struct {
 	stopOnce   sync.Once
 	// failStart makes thread/start fail.
 	failStart bool
+	// threadPolicy supplies the effective policy reported by the server.
+	threadPolicy       map[string]any
+	configuration      map[string]any
+	policyLayers       []any
+	configurationReply map[string]any
+	denyRead           bool
+	denyThread         bool
 	// account is account/read's account, nil when signed out.
 	account map[string]any
 	// models are model/list's models, two to a page; nil answers none.
@@ -266,11 +273,27 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 			{"name": "broken", "authStatus": "unsupported", "runtimeStatus": "failed", "tools": map[string]any{}, "toolsError": "exited"},
 		}, "nextCursor": nil}
 	case "config/read":
-		result = map[string]any{"config": map[string]any{"mcp_servers": map[string]any{
+		if fake.denyRead {
+			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32000, "message": "read denied"}})
+			return
+		}
+		if fake.configurationReply != nil {
+			result = fake.configurationReply
+			break
+		}
+		var settings map[string]any = map[string]any{"mcp_servers": map[string]any{
 			"botropolis": map[string]any{"command": "/opt/bot/tools"},
 			"github":     map[string]any{"url": "https://example.com/mcp"},
 			"machine":    map[string]any{"command": "/usr/local/bin/machine-server"},
-		}}}
+		}}
+		if fake.configuration != nil {
+			settings = fake.configuration
+		}
+		var layers []any = fake.policyLayers
+		if layers == nil {
+			layers = []any{}
+		}
+		result = map[string]any{"config": settings, "layers": layers}
 	case "account/read":
 		fake.mutex.Lock()
 		result = map[string]any{"account": fake.account, "requiresOpenaiAuth": true}
@@ -325,6 +348,17 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		result = fake.modelPage(models, parameters["cursor"])
 	case "mcpServer/oauth/login":
 		result = map[string]any{"authorizationUrl": "https://auth.example/authorize?state=fake"}
+	}
+	if request.Method == "thread/start" || request.Method == "thread/resume" {
+		if fake.denyThread {
+			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32000, "message": "managed denial"}})
+			return
+		}
+		var key string
+		var value any
+		for key, value = range fake.threadPolicy {
+			result.(map[string]any)[key] = value
+		}
 	}
 	fake.sendJSON(map[string]any{"id": request.Identifier, "result": result})
 	if after != nil {

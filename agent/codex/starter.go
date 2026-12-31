@@ -46,6 +46,9 @@ type CodexStarter struct {
 	// AutoReview asks Codex to review eligible actions for the bot.
 	// Locked-down sessions always keep approvals disabled.
 	AutoReview bool
+	// Unattended requests full filesystem and network access without
+	// approvals. LockedDown takes precedence.
+	Unattended bool
 	// launch starts the server; nil starts the command through
 	// subprocess.Start. Tests replace it with a fake app-server.
 	launch launchServer
@@ -75,6 +78,9 @@ type launchServer func(command *exec.Cmd) (launchedServer, error)
 // Start starts `codex app-server` in the request's folder, and starts the
 // session's thread, or resumes the folder's newest on Continue.
 func (starter CodexStarter) Start(request agent.SessionRequest) (agent.Session, error) {
+	if starter.Unattended && starter.AutoReview && !request.LockedDown {
+		return nil, errors.New("codex: unattended sessions cannot use automatic review")
+	}
 	var launchers agent.Launchers = agent.LaunchersOr(starter.Launchers)
 	var provider string = launchers.Provider(request.Launcher)
 	if provider == agent.ProviderOpenCode || provider == agent.ProviderClaude {
@@ -105,7 +111,7 @@ func (starter CodexStarter) Start(request agent.SessionRequest) (agent.Session, 
 	var cancel context.CancelFunc
 	callContext, cancel = context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
-	err = session.open(callContext, request, starter.AutoReview)
+	err = session.open(callContext, request, starter)
 	if err != nil {
 		session.Stop()
 		var ended error = server.process.Wait()
@@ -148,7 +154,7 @@ func launchProcess(command *exec.Cmd) (launchedServer, error) {
 // not locked down, gets MCPServers too. A locked-down session also turns
 // off Codex's apps, web search and browser and computer use. The MCP
 // servers of Codex's own configuration are turned off for the thread
-// instead (session.go, foreignServers), as an override cannot remove them.
+// instead (session.go, checkConfiguration), as an override cannot remove them.
 func arguments(request agent.SessionRequest) []string {
 	var collected []string = []string{"app-server"}
 	var override func(key string, value any) = func(key string, value any) {
