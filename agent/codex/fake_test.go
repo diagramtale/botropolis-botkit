@@ -61,6 +61,8 @@ type fakeAppServer struct {
 	stopOnce   sync.Once
 	// failStart makes thread/start fail.
 	failStart bool
+	// threadPolicy supplies the effective policy reported by the server.
+	threadPolicy map[string]any
 	// account is account/read's account, nil when signed out.
 	account map[string]any
 	// models are model/list's models, two to a page; nil answers none.
@@ -325,6 +327,13 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		result = fake.modelPage(models, parameters["cursor"])
 	case "mcpServer/oauth/login":
 		result = map[string]any{"authorizationUrl": "https://auth.example/authorize?state=fake"}
+	}
+	if request.Method == "thread/start" || request.Method == "thread/resume" {
+		var key string
+		var value any
+		for key, value = range fake.threadPolicy {
+			result.(map[string]any)[key] = value
+		}
 	}
 	fake.sendJSON(map[string]any{"id": request.Identifier, "result": result})
 	if after != nil {

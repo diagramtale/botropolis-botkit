@@ -95,3 +95,19 @@ sign-in, `accounts.go` a launcher's account outside a session.
 played from a turn recorded from Codex 0.156.1 (`testdata/`);
 `live_session_test.go` against real Codex, only when `BOTKIT_LIVE_CODEX`
 names a launcher, since it spends the account's usage.
+
+## Unattended sessions
+
+Only set `CodexStarter.Unattended` for trusted workloads. It allows
+commands to modify files outside the workspace and access the network
+subject to OS and managed policy. The zero value retains the rules above.
+Both thread methods request `danger-full-access`, `approvalPolicy = "never"`
+and `approvalsReviewer = "user"` to prevent inherited automatic review.
+The server must confirm all three before a turn can run. An older server
+that omits a field or a managed policy that changes one stops startup.
+The adapter never grants a pending approval or retries a denial.
+
+`LockedDown` wins. Otherwise combining this with `AutoReview` is an error.
+`StrictMCP` continues filtering servers. Account operations do not open
+threads. The `TestUnattended` tests exercise both RPCs, conflicting
+settings, lockdown, filtering and restricted effective policies.

@@ -668,3 +668,66 @@ func TestATurnStartResultNamingNoTurnFailsTheAsk(test *testing.T) {
 		}
 	}
 }
+
+// TestUnattendedThreads checks both thread methods and the server filter.
+func TestUnattendedThreads(test *testing.T) {
+	var method string
+	for _, method = range []string{"thread/start", "thread/resume"} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.threads = []string{"existing"}
+		fake.threadPolicy = fullAccessAnswer()
+		var request agent.SessionRequest = botRequest(test.TempDir())
+		request.StrictMCP = true
+		request.Continue = method == "thread/resume"
+		startWith(test, fake, request, CodexStarter{Unattended: true})
+		var sent []map[string]any = fake.requests(method)
+		if len(sent) != 1 || sent[0]["approvalPolicy"] != "never" || sent[0]["approvalsReviewer"] != "user" ||
+			sent[0]["sandbox"] != "danger-full-access" || !reflect.DeepEqual(sent[0]["config"], map[string]any{"mcp_servers.machine.enabled": false, "mcp_servers.github.enabled": false}) {
+			test.Fatalf("%s sent %v", method, sent)
+		}
+		test.Logf("%s confirmed %v", method, fake.threadPolicy)
+	}
+}
+
+func fullAccessAnswer() map[string]any {
+	return map[string]any{"approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": map[string]any{"type": "dangerFullAccess"}}
+}
+
+// TestUnattendedRestrictions checks that policy mismatches stop before a turn.
+func TestUnattendedRestrictions(test *testing.T) {
+	var field string
+	var value any
+	for field, value = range map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "auto_review", "sandbox": map[string]any{"type": "workspaceWrite"}} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.threads = []string{"existing"}
+		fake.threadPolicy = fullAccessAnswer()
+		fake.threadPolicy[field] = value
+		var request agent.SessionRequest = botRequest(test.TempDir())
+		request.Continue = field == "sandbox"
+		var starter CodexStarter = CodexStarter{Unattended: true, launch: fake.launch}
+		var err error
+		_, err = starter.Start(request)
+		if err == nil || !strings.Contains(err.Error(), "did not confirm") || len(fake.requests("turn/start")) != 0 ||
+			len(fake.requests("thread/start"))+len(fake.requests("thread/resume")) != 1 {
+			test.Fatalf("unexpected handling of restricted %s: %v", field, err)
+		}
+	}
+}
+
+// TestUnattendedConflictAndLockdown checks precedence before a turn.
+func TestUnattendedConflictAndLockdown(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var starter CodexStarter = CodexStarter{Unattended: true, AutoReview: true, launch: fake.launch}
+	var request agent.SessionRequest = botRequest(test.TempDir())
+	var err error
+	_, err = starter.Start(request)
+	if err == nil || !strings.Contains(err.Error(), "cannot use automatic review") {
+		test.Fatalf("conflict: %v", err)
+	}
+	request.LockedDown = true
+	startWith(test, fake, request, starter)
+	var sent []map[string]any = fake.requests("thread/start")
+	if len(sent) != 1 || sent[0]["sandbox"] != "read-only" || sent[0]["approvalPolicy"] != "never" || sent[0]["approvalsReviewer"] != nil {
+		test.Fatalf("locked down: %v", sent)
+	}
+}

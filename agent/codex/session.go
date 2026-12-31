@@ -102,6 +102,11 @@ type threadParameters struct {
 
 // threadAnswer is thread/start's and thread/resume's answer.
 type threadAnswer struct {
+	ApprovalPolicy    any    `json:"approvalPolicy"`
+	ApprovalsReviewer string `json:"approvalsReviewer"`
+	Sandbox           struct {
+		Type string `json:"type"`
+	} `json:"sandbox"`
 	Thread struct {
 		Identifier string `json:"id"`
 	} `json:"thread"`
@@ -110,7 +115,7 @@ type threadAnswer struct {
 
 // open makes the handshake, then starts the thread, or resumes the
 // folder's newest on Continue, starting one when there is none.
-func (session *CodexSession) open(callContext context.Context, request agent.SessionRequest, autoReview bool) error {
+func (session *CodexSession) open(callContext context.Context, request agent.SessionRequest, starter CodexStarter) error {
 	var err error = handshake(callContext, session.link)
 	if err != nil {
 		return err
@@ -122,7 +127,13 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 		ApprovalPolicy:        "never",
 		Sandbox:               sandboxOf(request),
 	}
-	if autoReview && !request.LockedDown {
+	var unattended bool = starter.Unattended && !request.LockedDown
+	if unattended {
+		parameters.Sandbox = "danger-full-access"
+		// Some accounts default to auto_review even when the reviewer is omitted.
+		parameters.ApprovalsReviewer = "user"
+	}
+	if starter.AutoReview && !request.LockedDown {
 		parameters.ApprovalPolicy = "on-request"
 		parameters.ApprovalsReviewer = "auto_review"
 	}
@@ -156,6 +167,10 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	err = session.link.call(callContext, method, parameters, &answer)
 	if err != nil {
 		return err
+	}
+	if unattended && (answer.ApprovalPolicy != "never" || answer.ApprovalsReviewer != "user" || answer.Sandbox.Type != "dangerFullAccess") {
+		return fmt.Errorf("codex: %s did not confirm unattended policy (approval %v, reviewer %q, sandbox %q)",
+			method, answer.ApprovalPolicy, answer.ApprovalsReviewer, answer.Sandbox.Type)
 	}
 	if answer.Thread.Identifier == "" {
 		return fmt.Errorf("codex: %s answered no thread", method)
@@ -230,7 +245,7 @@ func (session *CodexSession) foreignServers(callContext context.Context, request
 }
 
 // sandboxOf is the sandbox a request's session runs in: read-only when
-// locked down, the working folder writable otherwise.
+// locked down, the working folder writable by default.
 func sandboxOf(request agent.SessionRequest) string {
 	if request.LockedDown {
 		return "read-only"
