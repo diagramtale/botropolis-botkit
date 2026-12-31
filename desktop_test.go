@@ -144,3 +144,21 @@ func TestAWrongTurnOrCallIsRefusedBeforeAnyCall(test *testing.T) {
 		test.Errorf("calls made: %q", bot.desktopCalls)
 	}
 }
+
+// TestAnOpenAnsweringNoSessionIsAnErrorAndPartsOfSecondsAreRounded has
+// desktop_open answer no session, an error; and asks a wait of 2.7
+// seconds, cut to 2, and a lease of 300 milliseconds, raised to 1, as
+// a lease runs at least a second.
+func TestAnOpenAnsweringNoSessionIsAnErrorAndPartsOfSecondsAreRounded(test *testing.T) {
+	var bot *account = newAccount()
+	bot.desktopAnswers = map[string]json.RawMessage{desktopOpen: json.RawMessage(`{"displays":[]}`)}
+	var personal *Session = &Session{account: alice, bot: bot, self: botAccountIdentifier}
+	var err error
+	if _, err = personal.OpenDesktop(context.Background(), DesktopTurn{Wait: 2700 * time.Millisecond, Lease: 300 * time.Millisecond}); err == nil {
+		test.Fatal("an open answering no session was taken")
+	}
+	var wanted string = botAccountIdentifier + ` desktop_open {"lease":1,"wait":2} 2m2.7s`
+	if len(bot.desktopCalls) != 1 || bot.desktopCalls[0] != wanted {
+		test.Errorf("calls %q, wanted %q", bot.desktopCalls, wanted)
+	}
+}

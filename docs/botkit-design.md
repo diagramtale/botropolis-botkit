@@ -1160,7 +1160,9 @@ launchers run Codex is not part of this task.
     wrong turn or call refused before any call. Tests against the
     stand-in CLI show the call's arguments, typed text among them, on
     standard input alone, a refusal's words in no error, and an open
-    given up past its limit. Tests: `desktop_test.go`,
+    given up past its limit; an open answering no session refused, and
+    parts of seconds cut from a wait and a lease raised to 1. Tests:
+    `desktop_test.go`,
     `internal/botropolis/command_line_test.go`.
 
 ## Open
