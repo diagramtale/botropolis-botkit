@@ -75,8 +75,8 @@ type launchedServer struct {
 // launchServer starts command as an app-server.
 type launchServer func(command *exec.Cmd) (launchedServer, error)
 
-// Start starts `codex app-server` in the request's folder, and starts the
-// session's thread, or resumes the folder's newest on Continue.
+// Start opens the exact thread when requested. Otherwise it starts a
+// fresh thread or uses the folder's newest thread on Continue.
 func (starter CodexStarter) Start(request agent.SessionRequest) (agent.Session, error) {
 	if starter.Unattended && starter.AutoReview && !request.LockedDown {
 		return nil, errors.New("codex: unattended sessions cannot use automatic review")

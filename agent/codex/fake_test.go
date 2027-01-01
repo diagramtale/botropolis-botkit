@@ -60,10 +60,12 @@ type fakeAppServer struct {
 	exited     chan struct{}
 	stopOnce   sync.Once
 	// failStart makes thread/start fail.
-	failStart     bool
-	dropResume    bool
-	resumeFailure string
-	resumeAnswer  map[string]any
+	failStart       bool
+	dropResume      bool
+	exitOnModels    bool
+	failWriteMethod string
+	resumeFailure   string
+	resumeAnswer    map[string]any
 	// threadPolicy supplies the effective policy reported by the server.
 	threadPolicy       map[string]any
 	configuration      map[string]any
@@ -119,7 +121,25 @@ func (fake *fakeAppServer) launch(command *exec.Cmd) (launchedServer, error) {
 		fake.serve(fromSession)
 	}
 	go serve()
-	return launchedServer{input: toFake, output: fromFake, process: fake}, nil
+	var input io.WriteCloser = toFake
+	if fake.failWriteMethod != "" {
+		input = failedRequestWriter{WriteCloser: toFake, method: fake.failWriteMethod}
+	}
+	return launchedServer{input: input, output: fromFake, process: fake}, nil
+}
+
+type failedRequestWriter struct {
+	io.WriteCloser
+	method string
+}
+
+// Write fails only the selected RPC and forwards every other message.
+func (writer failedRequestWriter) Write(line []byte) (int, error) {
+	var request receivedMessage
+	if json.Unmarshal(line, &request) == nil && request.Method == writer.method {
+		return 0, io.ErrClosedPipe
+	}
+	return writer.WriteCloser.Write(line)
 }
 
 // Exited is closed once the fake was stopped.
@@ -351,6 +371,10 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		}
 		after = ended
 	case "model/list":
+		if fake.exitOnModels {
+			fake.Stop(0)
+			return
+		}
 		fake.mutex.Lock()
 		var models []map[string]any = fake.models
 		var failing bool = fake.failModels

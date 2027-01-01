@@ -1,54 +1,67 @@
 # Exact Codex resume and effort selection
 
-Approved by the owner for task 82.
+A launcher replacing a session needs to keep its conversation and active
+model even when another thread in the folder is newer. The owner's design
+makes exact resume optional so ordinary starts and Continue retain their
+existing behaviour.
 
-## Contract and plan
+## Exact resume
 
-1. Add optional SessionRequest.CodexResumeThreadIdentifier (*string).
-   Nil preserves fresh and Continue behaviour. A supplied pointer takes
-   precedence over Continue even on retry. Require a valid captured
-   identifier and active Model before launch. Send both on thread/resume.
-   Validate the returned thread and model before publishing the session.
-   A typed CodexResumeError distinguishes invalid input, unavailable or
-   missing thread, missing and mismatched reply fields from one another.
-   Keep underlying errors inspectable and startup option errors separate.
-   Stop failed candidates. The caller keeps the original until success.
-2. Add optional SessionRequest.CodexRequireSupportedEffort and expose
-   CodexSession.EffortSelection() with model, requested and selected effort
-   and supported, unsupported or unknown capability. Record that snapshot on Turn.CodexEffort and use it
-   for turn/start. Strict explicit choices fail on unsupported or unknown
-   capability before a prompt, leaving a failed switch unchanged. Inherited
-   choices use the model default when unsupported and retain the request
-   with a warning when metadata is unavailable. Refit from the original
-   request on switches and relaunches. Selection never confirms provider use.
-3. Document the adapter contract and verify with focused tests and vet.
-   Leave launcher policy, other providers and Setup unchanged.
+Capture the session identifier and model together from `Status()`. Pass
+the identifier by pointer in `SessionRequest.CodexResumeThreadIdentifier`
+and the active model in `Model` on every attempt. Nil leaves the usual
+startup path intact. A non-nil pointer takes precedence over Continue,
+even when empty, so a missing identifier cannot silently start a thread.
+
+Require a nonzero UUID and a nonempty model without whitespace or control
+characters before launch. Send both on `thread/resume`. Check the returned
+identifier and model for presence and equality before exposing a session.
+A failed write, lost answer or known server exit during exact resume,
+including model lookup, stops the candidate. `*codex.CodexResumeError`
+preserves the cause and distinguishes invalid input, missing thread,
+unavailable resume and absent or mismatched reply fields. Startup option
+errors remain separate. The caller keeps its previous session until success.
+
+The caller owns the captured status across process restarts. Each relaunch
+validates its own reply. Independent callers may resume the same thread.
+The adapter has no shared writer, cross-device lock or server pool.
+
+## Effort selection
+
+Retain the original request through switches and relaunches. Use the first
+matching model record, even if later pages repeat the identifier.
+No request omits the wire field. A supported choice is sent unchanged.
+For an unsupported inherited choice use the model default. Exact resumes
+and subsequent switches require that default to appear among supported
+efforts. Legacy sessions keep the request when the default is absent.
+
+On a working connection, unavailable metadata leaves support unknown.
+Inherited requests keep their value with a warning on lookup failure
+or missing metadata during exact resume. `CodexRequireSupportedEffort`
+rejects unsupported or unknown explicit choices. A failed selection
+returns `*codex.CodexEffortError` before publication or a model change.
+
+`CodexSession.EffortSelection()` describes the next request. Each Ask
+copies the model and effort together under the session lock. The completed
+`Turn.CodexEffort` records that snapshot even if the model changes meanwhile.
+Support describes the requested value. The selected value describes
+`turn/start` and gives no confirmation of provider execution.
 
 ## Acceptance
 
-Exercise the real adapter against an isolated simulated app-server.
-Check the exact request after switching model and on repeated relaunches
-with a newer unrelated thread. Assert no list or start on exact paths,
-including retries, and no prompt or replacement on invalid input, server
-failure, missing thread or absent or wrong reply identity or model.
-Check fresh and Continue separately. Compare selection to resumed turn/start
-payloads for xhigh, medium-only and unavailable metadata, including explicit
-rejection and inherited fallback. Report fixture evidence separately from
-live use. Supply Kai the pushed module revision, pin command and results.
+The isolated app-server fixture exercises the adapter over pipes.
 
-## Failure paths
-
-- Invalid input never launches a process (`TestExactResumeInputs`).
-  A failed write, lost answer or server exit during resume returns the
-  wrapped call error. `TestExactResumeFailures` exercises a dropped reply,
-  server errors, invalid replies and retry. It checks that the candidate
-  stops without starting a turn. The write failure shares this error path
-  and has no separate injection test.
-- The caller owns the captured status across process restarts. Each
-  relaunch validates its own reply, regardless of other sessions in the
-  same folder (`TestExactResumeTurns`). The adapter has no shared writer,
-  cross-device lock or server pool. Concurrent callers can each resume
-  the same thread. The SDK makes no exclusive ownership guarantee.
-- A failed model lookup or switch cannot replace a strict selection
-  (`TestExactResumeStrictEffort`). The model and effort used by Ask
-  are copied together before the request leaves the session lock.
+- `TestExactResumeInputs`, `TestExactResumeFailures` and
+  `TestExactResumeTransport` reject bad input, failed writes, lost replies,
+  missing threads, wrong or missing fields and exit during model lookup.
+  No candidate prompts, lists or starts another thread, including on retry.
+- `TestExactResumeTurns` verifies switched models through repeated relaunches
+  with a different newest thread. It compares resumed payloads and reports
+  for supported xhigh, medium-only fallback and unreadable metadata.
+- `TestExactResumeStrictEffort` and `TestExactResumeInvalidDefault` reject
+  unsafe choices before a prompt or change of model.
+- `TestExactResumeWithoutMetadata` and `TestExactResumeInFlightSwitch`
+  check omission, a successful empty list and a switch during Ask.
+- `TestContinueFirstMatch`, `TestContinueResumesTheFoldersNewestThread`
+  and `TestASessionStartsAThreadWithItsInstructionsModelAndServers` cover
+  duplicate model entries, ordinary Continue and fresh starts.

@@ -43,6 +43,8 @@ func (failure *rpcError) Error() string {
 // errConnectionClosed is a request's error once the server's output ended.
 var errConnectionClosed error = errors.New("codex: the app-server's output ended")
 
+var errWriteFailed error = errors.New("codex: writing to the app-server")
+
 // connection is one app-server's JSON-RPC: requests sent, their answers
 // matched by id, notifications and server requests handed on in order.
 type connection struct {
@@ -92,7 +94,7 @@ func (link *connection) write(sent any) error {
 	defer link.writeMutex.Unlock()
 	_, err = link.input.Write(append(line, '\n'))
 	if err != nil {
-		return fmt.Errorf("codex: writing to the app-server: %w", err)
+		return fmt.Errorf("%w: %w", errWriteFailed, err)
 	}
 	return nil
 }

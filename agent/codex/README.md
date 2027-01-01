@@ -16,7 +16,8 @@ sign-in, `accounts.go` a launcher's account outside a session.
 
 **Its rules:**
 
-- A session is one thread. `Start` makes the handshake (`initialize`,
+- A session is one thread. Unless [exact resume](../../docs/codex-resume-design.md)
+  is requested, `Start` makes the handshake (`initialize`,
   `initialized`), then `thread/start` with the request's working
   folder, `Instructions` as the developer instructions, `Model`,
   the sandbox and approval settings. With `Continue`, `thread/list`
@@ -71,7 +72,8 @@ sign-in, `accounts.go` a launcher's account outside a session.
   `mcpServer/oauthLogin/completed`.
 - Codex signs in in `CODEX_HOME`, which a bot sets through the
   request's `Environment`. A model is in Codex's naming, as `model/list`
-  gives it. A turn's effort is fitted to the model the thread runs on
+  gives it. See [effort selection](../../docs/codex-resume-design.md#effort-selection)
+  for strict choices and exact resume. By default, effort is fitted to the active model
   (`EffortFor`): the effort asked when the model supports it, else the
   model's default. The models are read as the thread starts and at each
   `SwitchModel`, which sets the model and its effort together; a list
@@ -108,17 +110,8 @@ considering a window retry. Its `Reason` distinguishes invalid inputs,
 missing or mismatched replies and server failures. The cause is wrapped.
 An unrecognized server error on resume gives `resume unavailable`.
 
-Keep the original `Effort` across relaunches. For explicit choices set
-`CodexRequireSupportedEffort` to reject unsupported or unknown choices
-with `*codex.CodexEffortError`. Otherwise an exact resume uses the model
-default for unsupported requests, failing if none is available. Unknown
-capability preserves the request with a warning.
-`CodexSession.EffortSelection()` describes the next request. A completed
-`Ask` returns `Turn.CodexEffort` with that turn's model, requested effort,
-selected wire value and support for the request. Empty selection omits
-the field. These values give no confirmation of provider execution.
-
-See [design and acceptance criteria](../../docs/codex-resume-design.md)
+Pass the original `Effort` and set `CodexRequireSupportedEffort` for an
+explicit choice. See the [contract and acceptance criteria](../../docs/codex-resume-design.md)
 and the isolated `TestExactResume` cases in `resume_test.go`.
 
 ## Unattended sessions

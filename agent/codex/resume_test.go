@@ -4,7 +4,9 @@ package codex
 
 import (
 	"errors"
+	"io"
 	"testing"
+	"time"
 
 	"github.com/diagramtale/botropolis-botkit/agent"
 )
@@ -43,6 +45,7 @@ func rejectedStart(test *testing.T, fake *fakeAppServer, request agent.SessionRe
 func TestExactResumeInputs(test *testing.T) {
 	var scenario struct{ identifier, model, reason string }
 	for _, scenario = range []struct{ identifier, model, reason string }{
+		{"00000000-0000-0000-0000-000000000000", "gpt-fake", "invalid thread identifier"},
 		{"", "gpt-fake", "invalid thread identifier"}, {"bad", "gpt-fake", "invalid thread identifier"},
 		{recordedThread, "", "invalid model"}, {recordedThread, "bad model", "invalid model"},
 	} {
@@ -189,5 +192,128 @@ func TestExactResumeStrictEffort(test *testing.T) {
 		if err == nil || session.EffortSelection() != before || session.Status().Model != request.Model {
 			test.Fatalf("failed switch changed selection: %v", err)
 		}
+	}
+}
+
+// TestExactResumeTransport rejects a candidate with a broken pipe even
+// when only the optional metadata lookup lost its connection.
+func TestExactResumeTransport(test *testing.T) {
+	var method string
+	for _, method = range []string{"thread/resume", "model/list", ""} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.failWriteMethod = method
+		fake.exitOnModels = method == ""
+		var failure *CodexResumeError
+		var err error = rejectedStart(test, fake, resumeRequest(test))
+		if !errors.As(err, &failure) || method != "" && !errors.Is(err, io.ErrClosedPipe) || method == "" && !errors.Is(err, errConnectionClosed) {
+			test.Fatalf("%q: %v", method, err)
+		}
+		if len(fake.requests("thread/list"))+len(fake.requests("thread/start")) != 0 {
+			test.Fatal("unexpected fallback")
+		}
+	}
+}
+
+// TestExactResumeInvalidDefault excludes a default outside the advertised efforts.
+func TestExactResumeInvalidDefault(test *testing.T) {
+	var request agent.SessionRequest = resumeRequest(test)
+	request.Effort = "high"
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.models = []map[string]any{codexModel(request.Model, true, "xhigh", "medium")}
+	var failure *CodexEffortError
+	if !errors.As(rejectedStart(test, fake, request), &failure) || failure.Support != "unsupported" {
+		test.Fatal("contradictory default accepted")
+	}
+	var working *fakeAppServer = newFakeAppServer(test)
+	working.models = []map[string]any{codexModel(request.Model, true, "high", "high"), codexModel("limited", false, "xhigh", "medium")}
+	var session *CodexSession = startOn(test, working, request)
+	var before agent.CodexEffortSelection = session.EffortSelection()
+	var err error
+	_, err = session.SwitchModel(test.Context(), "limited")
+	if !errors.As(err, &failure) || session.EffortSelection() != before || session.Status().Model != request.Model {
+		test.Fatalf("invalid switch: %v", err)
+	}
+}
+
+// TestContinueFirstMatch keeps the first model record even with no effort data.
+func TestContinueFirstMatch(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.threads = []string{recordedThread}
+	fake.models = []map[string]any{codexModel("gpt-fake", true, ""), codexModel("other", false, "medium", "medium"), codexModel("gpt-fake", false, "medium", "medium")}
+	var request agent.SessionRequest = resumeRequest(test)
+	request.CodexResumeThreadIdentifier = nil
+	var session *CodexSession = startOn(test, fake, request)
+	var err error
+	_, err = session.Ask("chat", "hello", nil)
+	var models []CodexModel = []CodexModel{{Identifier: request.Model}, {Identifier: request.Model, DefaultEffort: "medium", Efforts: []string{"medium"}}}
+	if err != nil || len(fake.requests("model/list")) != 2 || fake.requests("turn/start")[0]["effort"] != "xhigh" || EffortFor(models, request.Model, "xhigh") != "xhigh" {
+		test.Fatalf("first record ignored: %v %v", err, fake.requests("turn/start"))
+	}
+}
+
+// TestExactResumeWithoutMetadata separates omitted effort from unknown capability.
+func TestExactResumeWithoutMetadata(test *testing.T) {
+	var effort string
+	for _, effort = range []string{"", "xhigh"} {
+		var request agent.SessionRequest = resumeRequest(test)
+		request.Effort = effort
+		var warnings int
+		request.OnWarning = func(string) { warnings++ }
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var session *CodexSession = startOn(test, fake, request)
+		var turn agent.Turn
+		var err error
+		turn, err = session.Ask("chat", "hello", nil)
+		if err != nil {
+			test.Fatal(err)
+		}
+		var sent any
+		var present bool
+		sent, present = fake.requests("turn/start")[0]["effort"]
+		if effort == "" {
+			if present || turn.CodexEffort.Selected != "" || turn.CodexEffort.Support != "" || warnings != 0 || len(fake.requests("model/list")) != 0 {
+				test.Fatalf("omitted effort: %v %v", sent, turn.CodexEffort)
+			}
+		} else if sent != effort || turn.CodexEffort.Support != "unknown" || turn.CodexEffort.Selected != effort || warnings != 1 {
+			test.Fatalf("unknown effort: %v %v", sent, turn.CodexEffort)
+		}
+	}
+}
+
+// TestExactResumeInFlightSwitch preserves the choice already sent by Ask.
+func TestExactResumeInFlightSwitch(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.holdTurns = true
+	fake.models = []map[string]any{codexModel("gpt-fake", true, "medium", "medium"), codexModel("other", false, "xhigh", "xhigh")}
+	var session *CodexSession = startOn(test, fake, resumeRequest(test))
+	var before agent.CodexEffortSelection = session.EffortSelection()
+	var ended chan agent.Turn = make(chan agent.Turn, 1)
+	var ask func() = func() {
+		var turn agent.Turn
+		turn, _ = session.Ask("chat", "hello", nil)
+		ended <- turn
+	}
+	go ask()
+	var deadline time.Time = time.Now().Add(5 * time.Second)
+	for session.runningTurn() == "" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if session.runningTurn() == "" {
+		test.Fatal("turn did not start")
+	}
+	var err error
+	_, err = session.SwitchModel(test.Context(), "other")
+	if err != nil {
+		test.Fatal(err)
+	}
+	fake.playTurn()
+	var turn agent.Turn
+	select {
+	case turn = <-ended:
+		if turn.CodexEffort != before || before.Selected != "medium" || fake.requests("turn/start")[0]["effort"] != "medium" || session.EffortSelection().Selected != "xhigh" {
+			test.Fatalf("selection changed: %+v", turn.CodexEffort)
+		}
+	case <-time.After(5 * time.Second):
+		test.Fatal("turn did not end")
 	}
 }

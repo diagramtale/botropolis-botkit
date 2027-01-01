@@ -408,21 +408,26 @@ func listModels(callContext context.Context, link *connection) ([]CodexModel, er
 // when models do not name the model, or name it with no efforts or no
 // default.
 func EffortFor(models []CodexModel, model string, wanted string) string {
-	return selectEffort(models, model, wanted).Selected
+	return selectEffort(models, model, wanted, false).Selected
 }
 
-func selectEffort(models []CodexModel, model string, wanted string) agent.CodexEffortSelection {
+func selectEffort(models []CodexModel, model string, wanted string, exactResume bool) agent.CodexEffortSelection {
 	var selection agent.CodexEffortSelection = agent.CodexEffortSelection{Model: model, Requested: wanted, Selected: wanted, Support: "unknown"}
 	var each CodexModel
 	for _, each = range models {
-		if each.Identifier != model || len(each.Efforts) == 0 {
+		if each.Identifier != model {
 			continue
+		}
+		if len(each.Efforts) == 0 {
+			break
 		}
 		if slices.Contains(each.Efforts, wanted) {
 			selection.Support = "supported"
 		} else {
 			selection.Support = "unsupported"
-			if each.DefaultEffort != "" {
+			if exactResume && (each.DefaultEffort == "" || !slices.Contains(each.Efforts, each.DefaultEffort)) {
+				selection.Selected = ""
+			} else if each.DefaultEffort != "" {
 				selection.Selected = each.DefaultEffort
 			}
 		}

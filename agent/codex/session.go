@@ -117,8 +117,8 @@ type threadAnswer struct {
 	Model string `json:"model"`
 }
 
-// open makes the handshake, then starts the thread, or resumes the
-// folder's newest on Continue, starting one when there is none.
+// open gives exact resume precedence over the usual fresh or Continue
+// behaviour and checks the reply before publishing the session.
 func (session *CodexSession) open(callContext context.Context, request agent.SessionRequest, starter CodexStarter) error {
 	var err error = handshake(callContext, session.link)
 	if err != nil {
@@ -191,6 +191,18 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	}
 	var selection agent.CodexEffortSelection
 	selection, err = session.fittedEffort(callContext, model)
+	if session.exactResume {
+		if errors.Is(err, errConnectionClosed) || errors.Is(err, errWriteFailed) {
+			return &CodexResumeError{Reason: "resume unavailable", Cause: err}
+		}
+		select {
+		case <-session.link.done:
+			return &CodexResumeError{Reason: "resume unavailable", Cause: errConnectionClosed}
+		case <-session.server.process.Exited():
+			return &CodexResumeError{Reason: "resume unavailable", Cause: session.endedError(errConnectionClosed)}
+		default:
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -230,9 +242,11 @@ func (session *CodexSession) fittedEffort(callContext context.Context, model str
 	var models []CodexModel
 	var err error
 	models, err = listModels(callContext, session.link)
-	var selection agent.CodexEffortSelection = selectEffort(models, model, wanted)
-	var missingFallback bool = selection.Support == "unsupported" && selection.Selected == wanted
-	if session.requireSupported && selection.Support != "supported" || session.exactResume && missingFallback {
+	if session.exactResume && (errors.Is(err, errConnectionClosed) || errors.Is(err, errWriteFailed)) {
+		return agent.CodexEffortSelection{}, err
+	}
+	var selection agent.CodexEffortSelection = selectEffort(models, model, wanted, session.exactResume)
+	if selection.Selected == "" || (session.requireSupported && selection.Support != "supported") {
 		return agent.CodexEffortSelection{}, &CodexEffortError{Model: model, Requested: wanted, Support: selection.Support}
 	}
 	if session.exactResume && selection.Support == "unknown" && err == nil {
