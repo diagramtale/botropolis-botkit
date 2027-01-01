@@ -403,20 +403,30 @@ func listModels(callContext context.Context, link *connection) ([]CodexModel, er
 	}
 }
 
-// EffortFor is the effort a turn on model runs at when wanted is asked:
+// EffortFor returns the SDK's choice for a requested effort:
 // wanted when the model supports it, else the model's own default; wanted
 // when models do not name the model, or name it with no efforts or no
 // default.
 func EffortFor(models []CodexModel, model string, wanted string) string {
+	return selectEffort(models, model, wanted).Selected
+}
+
+func selectEffort(models []CodexModel, model string, wanted string) agent.CodexEffortSelection {
+	var selection agent.CodexEffortSelection = agent.CodexEffortSelection{Model: model, Requested: wanted, Selected: wanted, Support: "unknown"}
 	var each CodexModel
 	for _, each = range models {
-		if each.Identifier != model {
+		if each.Identifier != model || len(each.Efforts) == 0 {
 			continue
 		}
-		if len(each.Efforts) == 0 || each.DefaultEffort == "" || slices.Contains(each.Efforts, wanted) {
-			return wanted
+		if slices.Contains(each.Efforts, wanted) {
+			selection.Support = "supported"
+		} else {
+			selection.Support = "unsupported"
+			if each.DefaultEffort != "" {
+				selection.Selected = each.DefaultEffort
+			}
 		}
-		return each.DefaultEffort
+		break
 	}
-	return wanted
+	return selection
 }

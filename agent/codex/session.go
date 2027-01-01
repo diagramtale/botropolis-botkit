@@ -28,10 +28,11 @@ type CodexSession struct {
 	link   *connection
 
 	// mutex guards everything below it.
-	mutex  sync.Mutex
-	thread string
-	model  string
-	effort string
+	mutex            sync.Mutex
+	thread           string
+	selection        agent.CodexEffortSelection
+	requireSupported bool
+	exactResume      bool
 	// askedEffort is the effort the request asked for, which effort is
 	// fitted to each model the session runs on; it never changes.
 	askedEffort string
@@ -72,14 +73,14 @@ type runningTurn struct {
 // newSession is a session on server, not yet opened.
 func newSession(request agent.SessionRequest, server launchedServer) *CodexSession {
 	var session *CodexSession = &CodexSession{
-		server:         server,
-		model:          request.Model,
-		effort:         request.Effort,
-		askedEffort:    request.Effort,
-		others:         map[string]*runningTurn{},
-		onUnaskedTurn:  request.OnUnaskedTurn,
-		onTurnByItself: request.OnTurnByItself,
-		onWarning:      request.OnWarning,
+		server:           server,
+		requireSupported: request.CodexRequireSupportedEffort,
+		exactResume:      request.CodexResumeThreadIdentifier != nil,
+		askedEffort:      request.Effort,
+		others:           map[string]*runningTurn{},
+		onUnaskedTurn:    request.OnUnaskedTurn,
+		onTurnByItself:   request.OnTurnByItself,
+		onWarning:        request.OnWarning,
 	}
 	session.link = newConnection(server.input, session.notified, refuseRequest)
 	var readOutput func() = func() {
@@ -155,7 +156,10 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 		}
 	}
 	var method string = "thread/start"
-	if request.Continue {
+	if request.CodexResumeThreadIdentifier != nil {
+		parameters.ThreadIdentifier = *request.CodexResumeThreadIdentifier
+		method = "thread/resume"
+	} else if request.Continue {
 		var newest string
 		newest, err = newestThread(callContext, session.link, request.WorkingFolder)
 		if err != nil {
@@ -168,6 +172,9 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	}
 	var answer threadAnswer
 	err = session.link.call(callContext, method, parameters, &answer)
+	if request.CodexResumeThreadIdentifier != nil {
+		err = checkResume(parameters, answer, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -178,43 +185,63 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	if answer.Thread.Identifier == "" {
 		return fmt.Errorf("codex: %s answered no thread", method)
 	}
+	var model string = answer.Model
+	if model == "" {
+		model = request.Model
+	}
+	var selection agent.CodexEffortSelection
+	selection, err = session.fittedEffort(callContext, model)
+	if err != nil {
+		return err
+	}
 	session.mutex.Lock()
 	session.thread = answer.Thread.Identifier
-	if answer.Model != "" {
-		session.model = answer.Model
-	}
-	session.status.Model = session.model
 	session.status.SessionIdentifier = session.thread
-	var model string = session.model
-	session.mutex.Unlock()
-	var effort string = session.fittedEffort(callContext, model)
-	session.mutex.Lock()
-	// A SwitchModel made meanwhile set its own model's effort.
-	if session.model == model {
-		session.effort = effort
-	}
+	session.status.Model = model
+	session.selection = selection
 	session.mutex.Unlock()
 	return nil
 }
 
-// fittedEffort is the effort a turn on model runs at: the effort the
-// request asked, fitted to the model (EffortFor). A model list that cannot
-// be read keeps the effort asked, OnWarning told why.
-func (session *CodexSession) fittedEffort(callContext context.Context, model string) string {
+// EffortSelection reports the parameters for the next Ask.
+func (session *CodexSession) EffortSelection() agent.CodexEffortSelection {
+	session.mutex.Lock()
+	defer session.mutex.Unlock()
+	return session.selection
+}
+
+// CodexEffortError reports why an effort could not be selected safely.
+type CodexEffortError struct {
+	Model     string
+	Requested string
+	Support   string
+}
+
+// Error identifies the model and the requested effort's support.
+func (failure *CodexEffortError) Error() string {
+	return fmt.Sprintf("codex: effort %q for %q has support %s", failure.Requested, failure.Model, failure.Support)
+}
+
+func (session *CodexSession) fittedEffort(callContext context.Context, model string) (agent.CodexEffortSelection, error) {
 	var wanted string = session.askedEffort
 	if wanted == "" {
-		return ""
+		return agent.CodexEffortSelection{Model: model}, nil
 	}
 	var models []CodexModel
 	var err error
 	models, err = listModels(callContext, session.link)
-	if err != nil {
-		if session.onWarning != nil {
-			session.onWarning(fmt.Sprintf("codex: the models could not be read, so effort %s is kept for %s: %v", wanted, model, err))
-		}
-		return wanted
+	var selection agent.CodexEffortSelection = selectEffort(models, model, wanted)
+	var missingFallback bool = selection.Support == "unsupported" && selection.Selected == wanted
+	if session.requireSupported && selection.Support != "supported" || session.exactResume && missingFallback {
+		return agent.CodexEffortSelection{}, &CodexEffortError{Model: model, Requested: wanted, Support: selection.Support}
 	}
-	return EffortFor(models, model, wanted)
+	if session.exactResume && selection.Support == "unknown" && err == nil {
+		err = errors.New("no effort metadata for this model")
+	}
+	if err != nil && session.onWarning != nil {
+		session.onWarning(fmt.Sprintf("codex: the models could not be read, so effort %s is kept for %s: %v", wanted, model, err))
+	}
+	return selection, nil
 }
 
 type workspaceLimits struct {
@@ -424,11 +451,12 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 		ended: make(chan agent.Turn, 1)}
 	session.asked = asked
 	var parameters map[string]any = map[string]any{"threadId": session.thread, "input": textInput(question)}
-	if session.model != "" {
-		parameters["model"] = session.model
+	var selection agent.CodexEffortSelection = session.selection
+	if selection.Model != "" {
+		parameters["model"] = selection.Model
 	}
-	if session.effort != "" {
-		parameters["effort"] = session.effort
+	if selection.Selected != "" {
+		parameters["effort"] = selection.Selected
 	}
 	session.mutex.Unlock()
 	var forget func() = func() {
@@ -455,6 +483,7 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 	var turn agent.Turn
 	select {
 	case turn = <-asked.ended:
+		turn.CodexEffort = selection
 		return turn, nil
 	case <-session.link.done:
 		return agent.Turn{}, session.endedError(errConnectionClosed)
@@ -552,11 +581,15 @@ func (session *CodexSession) Interrupt(callContext context.Context) error {
 // the effort asked fitted to it (fittedEffort); the model and its effort
 // change together, so no turn starts on one with the other's.
 func (session *CodexSession) SwitchModel(callContext context.Context, model string) (string, error) {
-	var effort string = session.fittedEffort(callContext, model)
+	var selection agent.CodexEffortSelection
+	var err error
+	selection, err = session.fittedEffort(callContext, model)
+	if err != nil {
+		return "", err
+	}
 	session.mutex.Lock()
 	defer session.mutex.Unlock()
-	session.model = model
-	session.effort = effort
+	session.selection = selection
 	session.status.Model = model
 	return model, nil
 }

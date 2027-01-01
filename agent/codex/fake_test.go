@@ -60,7 +60,10 @@ type fakeAppServer struct {
 	exited     chan struct{}
 	stopOnce   sync.Once
 	// failStart makes thread/start fail.
-	failStart bool
+	failStart     bool
+	dropResume    bool
+	resumeFailure string
+	resumeAnswer  map[string]any
 	// threadPolicy supplies the effective policy reported by the server.
 	threadPolicy       map[string]any
 	configuration      map[string]any
@@ -225,12 +228,23 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		}
 		result = map[string]any{"thread": map[string]any{"id": "thr_new"}, "model": "gpt-fake"}
 	case "thread/resume":
+		if fake.dropResume {
+			_ = fake.output.Close()
+			return
+		}
+		if fake.resumeFailure != "" {
+			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32602, "message": fake.resumeFailure}})
+			return
+		}
 		var resumed string
 		resumed, _ = parameters["threadId"].(string)
 		fake.mutex.Lock()
 		fake.thread = resumed
 		fake.mutex.Unlock()
 		result = map[string]any{"thread": map[string]any{"id": resumed}, "model": "gpt-fake"}
+		if fake.resumeAnswer != nil {
+			result = fake.resumeAnswer
+		}
 	case "turn/start":
 		fake.mutex.Lock()
 		fake.turns++

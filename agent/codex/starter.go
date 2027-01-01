@@ -81,6 +81,10 @@ func (starter CodexStarter) Start(request agent.SessionRequest) (agent.Session, 
 	if starter.Unattended && starter.AutoReview && !request.LockedDown {
 		return nil, errors.New("codex: unattended sessions cannot use automatic review")
 	}
+	var validation error = validateResume(&request)
+	if validation != nil {
+		return nil, validation
+	}
 	var launchers agent.Launchers = agent.LaunchersOr(starter.Launchers)
 	var provider string = launchers.Provider(request.Launcher)
 	if provider == agent.ProviderOpenCode || provider == agent.ProviderClaude {

@@ -96,6 +96,31 @@ played from a turn recorded from Codex 0.156.1 (`testdata/`);
 `live_session_test.go` against real Codex, only when `BOTKIT_LIVE_CODEX`
 names a launcher, since it spends the account's usage.
 
+## Resuming a specific thread
+
+Capture one `Status()` from the active session. Set
+`request.CodexResumeThreadIdentifier = &status.SessionIdentifier` and
+`request.Model = status.Model` on every attempt, including a retry with
+different window settings. The identifier must be a nonzero UUID.
+This takes precedence over `Continue`. Keep the old session until
+`Start` succeeds. Check `*codex.CodexResumeError` with `errors.As` before
+considering a window retry. Its `Reason` distinguishes invalid inputs,
+missing or mismatched replies and server failures. The cause is wrapped.
+An unrecognized server error on resume gives `resume unavailable`.
+
+Keep the original `Effort` across relaunches. For explicit choices set
+`CodexRequireSupportedEffort` to reject unsupported or unknown choices
+with `*codex.CodexEffortError`. Otherwise an exact resume uses the model
+default for unsupported requests, failing if none is available. Unknown
+capability preserves the request with a warning.
+`CodexSession.EffortSelection()` describes the next request. A completed
+`Ask` returns `Turn.CodexEffort` with that turn's model, requested effort,
+selected wire value and support for the request. Empty selection omits
+the field. These values give no confirmation of provider execution.
+
+See [design and acceptance criteria](../../docs/codex-resume-design.md)
+and the isolated `TestExactResume` cases in `resume_test.go`.
+
 ## Unattended sessions
 
 Only set `CodexStarter.Unattended` for trusted workloads. It allows
