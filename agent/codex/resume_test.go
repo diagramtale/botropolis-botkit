@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"context"
 	"errors"
 	"io"
 	"testing"
@@ -315,5 +316,74 @@ func TestExactResumeInFlightSwitch(test *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		test.Fatal("turn did not end")
+	}
+}
+
+// TestExactResumeLookupDeadline keeps both pipes open without a model reply.
+func TestExactResumeLookupDeadline(test *testing.T) {
+	var original time.Duration = startTimeout
+	test.Cleanup(func() { startTimeout = original })
+	startTimeout = 250 * time.Millisecond
+	var strict bool
+	for _, strict = range []bool{false, true} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.stallModels = true
+		var request agent.SessionRequest = resumeRequest(test)
+		request.CodexRequireSupportedEffort = strict
+		var err error = rejectedStart(test, fake, request)
+		var failure *CodexResumeError
+		if !errors.As(err, &failure) || failure.Reason != "resume unavailable" || !errors.Is(err, context.DeadlineExceeded) || len(fake.requests("model/list")) != 1 {
+			test.Fatalf("strict %t: %v", strict, err)
+		}
+		checkOnlyResume(test, fake, request.Model)
+	}
+}
+
+// TestExactResumeExitAfterLookup stops a responsive server just before publication.
+func TestExactResumeExitAfterLookup(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var request agent.SessionRequest = resumeRequest(test)
+	request.OnWarning = func(string) { fake.Stop(0) }
+	var err error = rejectedStart(test, fake, request)
+	var failure *CodexResumeError
+	if !errors.As(err, &failure) || failure.Reason != "resume unavailable" || len(fake.requests("model/list")) != 1 {
+		test.Fatal(err)
+	}
+}
+
+// TestExactResumeFirstPage protects a known model from failures on later pages.
+func TestExactResumeFirstPage(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.failNextModelPage = true
+	fake.models = []map[string]any{
+		codexModel("gpt-fake", true, "medium", "medium"),
+		codexModel("other", false, "medium", "medium"),
+		codexModel("later", false, "xhigh", "xhigh"),
+	}
+	var session *CodexSession = startOn(test, fake, resumeRequest(test))
+	var model string
+	for _, model = range []string{"gpt-fake", "other"} {
+		var err error
+		if model != "gpt-fake" {
+			_, err = session.SwitchModel(test.Context(), model)
+			if err != nil {
+				test.Fatal(err)
+			}
+		}
+		var turn agent.Turn
+		turn, err = session.Ask("chat", "hello", nil)
+		var turns []map[string]any = fake.requests("turn/start")
+		var expected agent.CodexEffortSelection = agent.CodexEffortSelection{Model: model, Requested: "xhigh", Selected: "medium", Support: "unsupported"}
+		if err != nil || turn.CodexEffort != expected || len(turns) == 0 || turns[len(turns)-1]["effort"] != "medium" {
+			test.Fatalf("%s: %+v %v %v", model, turn.CodexEffort, turns, err)
+		}
+	}
+	if len(fake.requests("model/list")) != 2 {
+		test.Fatal("requested an unnecessary page")
+	}
+	var err error
+	_, err = session.SwitchModel(test.Context(), "later")
+	if err != nil || session.EffortSelection().Support != "unknown" || len(fake.requests("model/list")) != 4 {
+		test.Fatalf("unavailable later page: %v %+v", err, session.EffortSelection())
 	}
 }

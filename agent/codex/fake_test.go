@@ -60,12 +60,14 @@ type fakeAppServer struct {
 	exited     chan struct{}
 	stopOnce   sync.Once
 	// failStart makes thread/start fail.
-	failStart       bool
-	dropResume      bool
-	exitOnModels    bool
-	failWriteMethod string
-	resumeFailure   string
-	resumeAnswer    map[string]any
+	failStart         bool
+	dropResume        bool
+	exitOnModels      bool
+	stallModels       bool
+	failNextModelPage bool
+	failWriteMethod   string
+	resumeFailure     string
+	resumeAnswer      map[string]any
 	// threadPolicy supplies the effective policy reported by the server.
 	threadPolicy       map[string]any
 	configuration      map[string]any
@@ -371,13 +373,16 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		}
 		after = ended
 	case "model/list":
+		if fake.stallModels {
+			return
+		}
 		if fake.exitOnModels {
 			fake.Stop(0)
 			return
 		}
 		fake.mutex.Lock()
 		var models []map[string]any = fake.models
-		var failing bool = fake.failModels
+		var failing bool = fake.failModels || fake.failNextModelPage && parameters["cursor"] != nil
 		fake.mutex.Unlock()
 		if failing {
 			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32000, "message": "no catalog"}})

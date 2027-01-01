@@ -192,10 +192,12 @@ func (session *CodexSession) open(callContext context.Context, request agent.Ses
 	var selection agent.CodexEffortSelection
 	selection, err = session.fittedEffort(callContext, model)
 	if session.exactResume {
-		if errors.Is(err, errConnectionClosed) || errors.Is(err, errWriteFailed) {
+		if lookupInterrupted(err) {
 			return &CodexResumeError{Reason: "resume unavailable", Cause: err}
 		}
 		select {
+		case <-callContext.Done():
+			return &CodexResumeError{Reason: "resume unavailable", Cause: callContext.Err()}
 		case <-session.link.done:
 			return &CodexResumeError{Reason: "resume unavailable", Cause: errConnectionClosed}
 		case <-session.server.process.Exited():
@@ -234,6 +236,12 @@ func (failure *CodexEffortError) Error() string {
 	return fmt.Sprintf("codex: effort %q for %q has support %s", failure.Requested, failure.Model, failure.Support)
 }
 
+// A missing catalog can be tolerated only if the lookup was answered.
+func lookupInterrupted(err error) bool {
+	return errors.Is(err, errConnectionClosed) || errors.Is(err, errWriteFailed) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
 func (session *CodexSession) fittedEffort(callContext context.Context, model string) (agent.CodexEffortSelection, error) {
 	var wanted string = session.askedEffort
 	if wanted == "" {
@@ -241,9 +249,13 @@ func (session *CodexSession) fittedEffort(callContext context.Context, model str
 	}
 	var models []CodexModel
 	var err error
-	models, err = listModels(callContext, session.link)
-	if session.exactResume && (errors.Is(err, errConnectionClosed) || errors.Is(err, errWriteFailed)) {
-		return agent.CodexEffortSelection{}, err
+	if session.exactResume {
+		models, err = listModelsUntil(callContext, session.link, model)
+		if lookupInterrupted(err) {
+			return agent.CodexEffortSelection{}, err
+		}
+	} else {
+		models, err = listModels(callContext, session.link)
 	}
 	var selection agent.CodexEffortSelection = selectEffort(models, model, wanted, session.exactResume)
 	if selection.Selected == "" || (session.requireSupported && selection.Support != "supported") {

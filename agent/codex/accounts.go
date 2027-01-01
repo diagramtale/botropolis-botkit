@@ -369,6 +369,12 @@ type listedModel struct {
 // listModels reads every page of model/list; a cursor answered twice
 // ends the list, so a server repeating one is not read forever.
 func listModels(callContext context.Context, link *connection) ([]CodexModel, error) {
+	return listModelsUntil(callContext, link, "")
+}
+
+// Exact fitting needs only the first matching record. Once found, a
+// failure fetching unrelated pages must not undo its effort limits.
+func listModelsUntil(callContext context.Context, link *connection, target string) ([]CodexModel, error) {
 	var models []CodexModel
 	var cursor string
 	var seen map[string]bool = map[string]bool{}
@@ -394,6 +400,9 @@ func listModels(callContext context.Context, link *connection) ([]CodexModel, er
 				model.Efforts = append(model.Efforts, each.Effort)
 			}
 			models = append(models, model)
+			if target != "" && model.Identifier == target {
+				return models, nil
+			}
 		}
 		if answer.NextCursor == nil || *answer.NextCursor == "" || seen[*answer.NextCursor] {
 			return models, nil

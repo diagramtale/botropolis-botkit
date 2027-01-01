@@ -16,8 +16,8 @@ even when empty, so a missing identifier cannot silently start a thread.
 Require a nonzero UUID and a nonempty model without whitespace or control
 characters before launch. Send both on `thread/resume`. Check the returned
 identifier and model for presence and equality before exposing a session.
-A failed write, lost answer or known server exit during exact resume,
-including model lookup, stops the candidate. `*codex.CodexResumeError`
+A failed write, lost answer, expired startup deadline or known server
+exit during exact resume, including model lookup, stops the candidate. `*codex.CodexResumeError`
 preserves the cause and distinguishes invalid input, missing thread,
 unavailable resume and absent or mismatched reply fields. Startup option
 errors remain separate. The caller keeps its previous session until success.
@@ -30,7 +30,9 @@ The adapter has no shared writer, cross-device lock or server pool.
 
 Retain the original request through switches and relaunches. Use the first
 matching model record, even if later pages repeat the identifier.
-No request omits the wire field. A supported choice is sent unchanged.
+Exact resume and subsequent switches stop reading pages at that match.
+An empty `Effort` omits `effort` from `turn/start`. A supported choice is
+sent unchanged.
 For an unsupported inherited choice use the model default. Exact resumes
 and subsequent switches require that default to appear among supported
 efforts. Legacy sessions keep the request when the default is absent.
@@ -55,6 +57,10 @@ The isolated app-server fixture exercises the adapter over pipes.
   `TestExactResumeTransport` reject bad input, failed writes, lost replies,
   missing threads, wrong or missing fields and exit during model lookup.
   No candidate prompts, lists or starts another thread, including on retry.
+- `TestExactResumeLookupDeadline` and `TestExactResumeExitAfterLookup`
+  reject an unanswered lookup in both modes and an exit after a reply.
+  `TestExactResumeFirstPage` preserves known limits across a switch when
+  a later page is unavailable.
 - `TestExactResumeTurns` verifies switched models through repeated relaunches
   with a different newest thread. It compares resumed payloads and reports
   for supported xhigh, medium-only fallback and unreadable metadata.
