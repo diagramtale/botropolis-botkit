@@ -28,8 +28,15 @@ type SessionRequest struct {
 	// Instructions are appended to the agent's system prompt: the bot's role.
 	Instructions string
 	// Continue resumes the most recent session in WorkingFolder, or starts a
-	// new one when the folder has none; false always starts a new one.
+	// new one when the folder has none. False starts fresh unless an exact
+	// Codex thread is requested.
 	Continue bool
+	// CodexResumeThreadIdentifier requires this exact thread and Model,
+	// overriding Continue. Nil leaves normal startup unchanged.
+	CodexResumeThreadIdentifier *string
+	// CodexRequireSupportedEffort rejects unsupported or unverified effort
+	// on Codex startup and model switches.
+	CodexRequireSupportedEffort bool
 	// ToolServer is the MCP server offering the session the bot's own tools,
 	// such as its Botropolis tools; nil offers none.
 	ToolServer *ToolServer
@@ -128,8 +135,21 @@ type ToolServer struct {
 	Arguments []string
 }
 
+// CodexEffortSelection describes the SDK choice for turn/start.
+// Support concerns Requested. Selected is empty when effort is omitted.
+// Neither field confirms provider execution.
+type CodexEffortSelection struct {
+	Model     string
+	Requested string
+	Selected  string
+	// Support is "supported", "unsupported", "unknown" or empty for no request.
+	Support string
+}
+
 // Turn is what one question produced, or has produced so far.
 type Turn struct {
+	// CodexEffort records the parameters of this completed Ask.
+	CodexEffort CodexEffortSelection
 	// Text is the turn's final answer, or what went wrong when it failed;
 	// empty while the turn runs.
 	Text string

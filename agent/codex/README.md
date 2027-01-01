@@ -16,7 +16,8 @@ sign-in, `accounts.go` a launcher's account outside a session.
 
 **Its rules:**
 
-- A session is one thread. `Start` makes the handshake (`initialize`,
+- A session is one thread. Unless [exact resume](../../docs/codex-resume-design.md)
+  is requested, `Start` makes the handshake (`initialize`,
   `initialized`), then `thread/start` with the request's working
   folder, `Instructions` as the developer instructions, `Model`,
   the sandbox and approval settings. With `Continue`, `thread/list`
@@ -71,7 +72,8 @@ sign-in, `accounts.go` a launcher's account outside a session.
   `mcpServer/oauthLogin/completed`.
 - Codex signs in in `CODEX_HOME`, which a bot sets through the
   request's `Environment`. A model is in Codex's naming, as `model/list`
-  gives it. A turn's effort is fitted to the model the thread runs on
+  gives it. See [effort selection](../../docs/codex-resume-design.md#effort-selection)
+  for strict choices and exact resume. By default, effort is fitted to the active model
   (`EffortFor`): the effort asked when the model supports it, else the
   model's default. The models are read as the thread starts and at each
   `SwitchModel`, which sets the model and its effort together; a list
@@ -95,6 +97,22 @@ sign-in, `accounts.go` a launcher's account outside a session.
 played from a turn recorded from Codex 0.156.1 (`testdata/`);
 `live_session_test.go` against real Codex, only when `BOTKIT_LIVE_CODEX`
 names a launcher, since it spends the account's usage.
+
+## Resuming a specific thread
+
+Capture one `Status()` from the active session. Set
+`request.CodexResumeThreadIdentifier = &status.SessionIdentifier` and
+`request.Model = status.Model` on every attempt, including a retry with
+different window settings. The identifier must be a nonzero UUID.
+This takes precedence over `Continue`. Keep the old session until
+`Start` succeeds. Check `*codex.CodexResumeError` with `errors.As` before
+considering a window retry. Its `Reason` distinguishes invalid inputs,
+missing or mismatched replies and server failures. The cause is wrapped.
+An unrecognized server error on resume gives `resume unavailable`.
+
+Pass the original `Effort` and set `CodexRequireSupportedEffort` for an
+explicit choice. See the [contract and acceptance criteria](../../docs/codex-resume-design.md)
+and the isolated `TestExactResume` cases in `resume_test.go`.
 
 ## Unattended sessions
 

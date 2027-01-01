@@ -369,6 +369,12 @@ type listedModel struct {
 // listModels reads every page of model/list; a cursor answered twice
 // ends the list, so a server repeating one is not read forever.
 func listModels(callContext context.Context, link *connection) ([]CodexModel, error) {
+	return listModelsUntil(callContext, link, "")
+}
+
+// Exact fitting needs only the first matching record. Once found, a
+// failure fetching unrelated pages must not undo its effort limits.
+func listModelsUntil(callContext context.Context, link *connection, target string) ([]CodexModel, error) {
 	var models []CodexModel
 	var cursor string
 	var seen map[string]bool = map[string]bool{}
@@ -394,6 +400,9 @@ func listModels(callContext context.Context, link *connection) ([]CodexModel, er
 				model.Efforts = append(model.Efforts, each.Effort)
 			}
 			models = append(models, model)
+			if target != "" && model.Identifier == target {
+				return models, nil
+			}
 		}
 		if answer.NextCursor == nil || *answer.NextCursor == "" || seen[*answer.NextCursor] {
 			return models, nil
@@ -403,20 +412,35 @@ func listModels(callContext context.Context, link *connection) ([]CodexModel, er
 	}
 }
 
-// EffortFor is the effort a turn on model runs at when wanted is asked:
+// EffortFor returns the SDK's choice for a requested effort:
 // wanted when the model supports it, else the model's own default; wanted
 // when models do not name the model, or name it with no efforts or no
 // default.
 func EffortFor(models []CodexModel, model string, wanted string) string {
+	return selectEffort(models, model, wanted, false).Selected
+}
+
+func selectEffort(models []CodexModel, model string, wanted string, exactResume bool) agent.CodexEffortSelection {
+	var selection agent.CodexEffortSelection = agent.CodexEffortSelection{Model: model, Requested: wanted, Selected: wanted, Support: "unknown"}
 	var each CodexModel
 	for _, each = range models {
 		if each.Identifier != model {
 			continue
 		}
-		if len(each.Efforts) == 0 || each.DefaultEffort == "" || slices.Contains(each.Efforts, wanted) {
-			return wanted
+		if len(each.Efforts) == 0 {
+			break
 		}
-		return each.DefaultEffort
+		if slices.Contains(each.Efforts, wanted) {
+			selection.Support = "supported"
+		} else {
+			selection.Support = "unsupported"
+			if exactResume && (each.DefaultEffort == "" || !slices.Contains(each.Efforts, each.DefaultEffort)) {
+				selection.Selected = ""
+			} else if each.DefaultEffort != "" {
+				selection.Selected = each.DefaultEffort
+			}
+		}
+		break
 	}
-	return wanted
+	return selection
 }

@@ -60,7 +60,14 @@ type fakeAppServer struct {
 	exited     chan struct{}
 	stopOnce   sync.Once
 	// failStart makes thread/start fail.
-	failStart bool
+	failStart         bool
+	dropResume        bool
+	exitOnModels      bool
+	stallModels       bool
+	failNextModelPage bool
+	failWriteMethod   string
+	resumeFailure     string
+	resumeAnswer      map[string]any
 	// threadPolicy supplies the effective policy reported by the server.
 	threadPolicy       map[string]any
 	configuration      map[string]any
@@ -116,7 +123,25 @@ func (fake *fakeAppServer) launch(command *exec.Cmd) (launchedServer, error) {
 		fake.serve(fromSession)
 	}
 	go serve()
-	return launchedServer{input: toFake, output: fromFake, process: fake}, nil
+	var input io.WriteCloser = toFake
+	if fake.failWriteMethod != "" {
+		input = failedRequestWriter{WriteCloser: toFake, method: fake.failWriteMethod}
+	}
+	return launchedServer{input: input, output: fromFake, process: fake}, nil
+}
+
+type failedRequestWriter struct {
+	io.WriteCloser
+	method string
+}
+
+// Write fails only the selected RPC and forwards every other message.
+func (writer failedRequestWriter) Write(line []byte) (int, error) {
+	var request receivedMessage
+	if json.Unmarshal(line, &request) == nil && request.Method == writer.method {
+		return 0, io.ErrClosedPipe
+	}
+	return writer.WriteCloser.Write(line)
 }
 
 // Exited is closed once the fake was stopped.
@@ -225,12 +250,23 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		}
 		result = map[string]any{"thread": map[string]any{"id": "thr_new"}, "model": "gpt-fake"}
 	case "thread/resume":
+		if fake.dropResume {
+			_ = fake.output.Close()
+			return
+		}
+		if fake.resumeFailure != "" {
+			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32602, "message": fake.resumeFailure}})
+			return
+		}
 		var resumed string
 		resumed, _ = parameters["threadId"].(string)
 		fake.mutex.Lock()
 		fake.thread = resumed
 		fake.mutex.Unlock()
 		result = map[string]any{"thread": map[string]any{"id": resumed}, "model": "gpt-fake"}
+		if fake.resumeAnswer != nil {
+			result = fake.resumeAnswer
+		}
 	case "turn/start":
 		fake.mutex.Lock()
 		fake.turns++
@@ -337,9 +373,16 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 		}
 		after = ended
 	case "model/list":
+		if fake.stallModels {
+			return
+		}
+		if fake.exitOnModels {
+			fake.Stop(0)
+			return
+		}
 		fake.mutex.Lock()
 		var models []map[string]any = fake.models
-		var failing bool = fake.failModels
+		var failing bool = fake.failModels || fake.failNextModelPage && parameters["cursor"] != nil
 		fake.mutex.Unlock()
 		if failing {
 			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32000, "message": "no catalog"}})

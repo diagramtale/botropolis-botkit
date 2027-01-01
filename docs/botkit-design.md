@@ -808,7 +808,8 @@ OpenCode do not yet.
 `codex app-server` runs in the session's working folder with the
 request's environment, the tool server and `MCPServers` given as
 `-c mcp_servers.<name>…` overrides. The session sends `initialize`,
-then `thread/start` (or, on `Continue`, `thread/resume` of the folder's
+then follows [exact resume](codex-resume-design.md) when requested. Otherwise
+it sends `thread/start` (or, on `Continue`, `thread/resume` of the folder's
 newest thread from `thread/list`), with the instructions as the
 thread's developer instructions and the model when one is named.
 A starter can opt into Codex's automatic review for both new and resumed
@@ -835,11 +836,9 @@ or `StrictMCP` session reads Codex's configuration with `config/read`
 and turns off, in its thread's configuration, each MCP server it gives
 that is not the request's (`mcp_servers.<name>.enabled = false`), as
 `-c mcp_servers={}` merges with `config.toml` and removes none. A model is in
-Codex's own naming, as `model/list` gives it; `Effort` is the turn's reasoning
-effort, fitted to the model the thread runs on (as `thread/start` or
-`SwitchModel` names it): the effort asked when `model/list` lists it among
-the model's supported efforts, else the model's default effort; the effort
-asked, `OnWarning` told, when the models cannot be read. Codex signs in
+Codex's own naming, as `model/list` gives it. The adapter fits `Effort` to the
+active model under the [effort selection rules](codex-resume-design.md#effort-selection).
+Codex signs in
 in `CODEX_HOME`, which a bot sets through `Environment`.
 
 Outside a session, `codex.OpenAccounts` starts a short-lived `codex

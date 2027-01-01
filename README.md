@@ -83,7 +83,8 @@ turn, err = session.Ask(person, text, nil)
 ```
 
 [`examples/agentbot`](examples/agentbot/main.go) is such a bot, one
-session per person in a folder of their own.
+session per person in a folder of their own. For a Codex relaunch, see
+[resuming a specific thread](agent/codex/README.md#resuming-a-specific-thread).
 
 botkit needs a `botropolis` CLI whose `gate challenge` takes `--pages`
 and whose `gate check` prints what the pages gathered (freechat's

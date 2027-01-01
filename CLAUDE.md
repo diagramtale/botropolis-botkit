@@ -99,6 +99,7 @@ devteam, Codex new, and the agent bot example (§Agent harnesses).
   (draft)
 - botkit's decisions, design and acceptance criteria:
   [`docs/botkit-design.md`](docs/botkit-design.md)
+- [Exact Codex resume and effort selection](docs/codex-resume-design.md)
 - Architecture, its parts and how they talk:
   [`docs/architecture.md`](docs/architecture.md)
 - botkit's drawing, its flow one frame per stage (its parts not yet
