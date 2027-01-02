@@ -159,7 +159,10 @@ once the reply confirms its turn ID. A delayed reply cannot displace
 a newer turn's measurement. Named reasoning counts belong to their
 own turn even when another `Ask` is waiting for its start reply.
 `TestWindowDelayedReply` and `TestWindowReasoningIdentity` cover these
-orderings.
+orderings. `TestWindowLateUsage` protects missing and measured-zero
+counts from a superseded turn's late report. `TestWindowUnnamedSwitchFill`
+checks that an unnamed count received during a switch is published only
+if the reply confirms the turn and no newer turn has started.
 
 A model change clears both `ContextTokens` and `ContextWindow`. Selecting
 the same model preserves both. An old turn can finish reporting reasoning

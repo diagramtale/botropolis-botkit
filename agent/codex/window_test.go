@@ -563,7 +563,7 @@ func TestWindowDelayedReply(test *testing.T) {
 	var switched bool
 	for _, switched = range []bool{false, true} {
 		var field string
-		for _, field = range []string{"", `,"modelContextWindow":null`, `,"modelContextWindow":0`, `,"modelContextWindow":400000`} {
+		for _, field = range []string{"", `,"modelContextWindow":null`, `,"modelContextWindow":0`, `,"modelContextWindow":-1`, `,"modelContextWindow":400000`} {
 			var fake *fakeAppServer = newFakeAppServer(test)
 			var session *CodexSession
 			var identifier string = "turn_1"
@@ -609,9 +609,15 @@ func TestWindowReasoningIdentity(test *testing.T) {
 		request.Effort = ""
 		var session *CodexSession
 		var ready chan struct{} = make(chan struct{})
-		if scenario == "switch" {
+		if scenario != "prior" {
 			request.OnUnaskedTurn = func(origin string, turn agent.Turn) {
 				<-ready
+				if turn.ThinkingTokens != 45 {
+					test.Errorf("background thinking %d", turn.ThinkingTokens)
+				}
+				if scenario != "switch" {
+					return
+				}
 				var err error
 				_, err = session.SwitchModel(test.Context(), "other")
 				if err != nil {
@@ -640,6 +646,52 @@ func TestWindowReasoningIdentity(test *testing.T) {
 		turn, err = session.Ask("chat", "next", nil)
 		if err != nil || turn.ThinkingTokens != 0 {
 			test.Errorf("%s thinking %d, %v", scenario, turn.ThinkingTokens, err)
+		}
+	}
+}
+
+// TestWindowLateUsage rejects a superseded turn even without a pending report.
+func TestWindowLateUsage(test *testing.T) {
+	var counts string
+	for _, counts = range []string{`{}`, `{"inputTokens":0}`} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.beforeTurnAnswer = []string{windowStarted("turn_1"), windowStarted("background"),
+			`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + recordedThread + `","turnId":"background","tokenUsage":{"last":` + counts + `,"modelContextWindow":null}}}`, windowCompleted("background")}
+		fake.turnLines = []string{windowUsage("turn_1"), windowCompleted("turn_1")}
+		var session *CodexSession = startOn(test, fake, resumeRequest(test))
+		var err error
+		_, err = session.Ask("chat", "late", nil)
+		if err != nil {
+			test.Fatal(err)
+		}
+		checkMeasuredFill(test, session, 0, counts != "{}")
+	}
+}
+
+// TestWindowUnnamedSwitchFill publishes an unnamed count only if still current.
+func TestWindowUnnamedSwitchFill(test *testing.T) {
+	var newer bool
+	for _, newer = range []bool{false, true} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var session *CodexSession = switchedSession(test, fake)
+		fake.mutex.Lock()
+		fake.beforeTurnAnswer = []string{windowStarted("turn_2"),
+			`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + recordedThread + `","tokenUsage":{"last":{"inputTokens":420000},"modelContextWindow":null}}}`}
+		if newer {
+			fake.beforeTurnAnswer = append(fake.beforeTurnAnswer, windowStarted("background"),
+				`{"method":"thread/tokenUsage/updated","params":{"threadId":"`+recordedThread+`","turnId":"background","tokenUsage":{"last":{"inputTokens":220000},"modelContextWindow":null}}}`, windowCompleted("background"))
+		}
+		fake.turnLines = []string{windowCompleted("turn_2")}
+		fake.mutex.Unlock()
+		var err error
+		_, err = session.Ask("chat", "delayed", nil)
+		if err != nil {
+			test.Fatal(err)
+		}
+		if newer {
+			checkMeasuredFill(test, session, 0, false)
+		} else {
+			checkMeasuredFill(test, session, 420000, true)
 		}
 	}
 }
