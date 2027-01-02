@@ -5,6 +5,7 @@ package codex
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"testing"
 	"time"
@@ -694,4 +695,131 @@ func TestWindowUnnamedSwitchFill(test *testing.T) {
 			checkMeasuredFill(test, session, 420000, true)
 		}
 	}
+}
+
+func countedUsage(identifier, counts, capacity string, total int) string {
+	return fmt.Sprintf(`{"method":"thread/tokenUsage/updated","params":{"threadId":"%s","turnId":"%s","tokenUsage":{"last":%s,"total":{"reasoningOutputTokens":%d}%s}}}`, recordedThread, identifier, counts, total, capacity)
+}
+
+func askWithNotices(test *testing.T, session *CodexSession, fake *fakeAppServer, before, after []string, thinking int) {
+	test.Helper()
+	fake.mutex.Lock()
+	fake.beforeTurnAnswer = before
+	fake.turnLines = after
+	fake.mutex.Unlock()
+	var turn agent.Turn
+	var err error
+	turn, err = session.Ask("chat", "ordered", nil)
+	if err != nil || turn.ThinkingTokens != thinking {
+		test.Errorf("thinking %d, want %d, %v", turn.ThinkingTokens, thinking, err)
+	}
+}
+
+// TestWindowObservationOrder keeps usage before its start behind newer turns.
+func TestWindowObservationOrder(test *testing.T) {
+	var switched bool
+	for _, switched = range []bool{false, true} {
+		var field string
+		for _, field = range []string{"", `,"modelContextWindow":null`, `,"modelContextWindow":0`, `,"modelContextWindow":-1`, `,"modelContextWindow":400000`} {
+			var counts string
+			for _, counts = range []string{`{}`, `{"inputTokens":0}`, `{"inputTokens":220000}`} {
+				var fake *fakeAppServer = newFakeAppServer(test)
+				var session *CodexSession
+				var identifier string = "turn_1"
+				if switched {
+					session = switchedSession(test, fake)
+					identifier = "turn_2"
+				} else {
+					session = startOn(test, fake, resumeRequest(test))
+				}
+				var before []string = []string{countedUsage(identifier, `{"inputTokens":14147}`, `,"modelContextWindow":258400`, 45), windowStarted("background"), countedUsage("background", counts, field, 57), windowCompleted("background")}
+				var after []string = []string{windowCompleted(identifier)}
+				if field != "" {
+					after = append([]string{windowStarted(identifier)}, after...)
+				}
+				askWithNotices(test, session, fake, before, after, 45)
+				var status agent.Status
+				var known bool
+				status, known = session.StatusWithContextTokens()
+				var expected agent.Status = agent.Status{Model: status.Model, SessionIdentifier: status.SessionIdentifier}
+				if !switched && field == `,"modelContextWindow":400000` {
+					expected.ContextWindow = 400000
+				}
+				if !switched && counts == `{"inputTokens":220000}` {
+					expected.ContextTokens = 220000
+				}
+				if status != expected || known != (!switched && counts != "{}") {
+					test.Fatalf("switched %v counts %s field %s got %+v known %v", switched, counts, field, status, known)
+				}
+			}
+		}
+	}
+}
+
+// TestWindowLateReasoning credits a running turn without restoring stale usage.
+func TestWindowLateReasoning(test *testing.T) {
+	var early bool
+	for _, early = range []bool{true, false} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var session *CodexSession = startOn(test, fake, resumeRequest(test))
+		var lines []string = []string{windowStarted("turn_1"), countedUsage("turn_1", "{}", "", 20), windowStarted("background"), countedUsage("background", `{"inputTokens":220000}`, "", 57), windowCompleted("background"), windowUsage("turn_1"), windowCompleted("turn_1")}
+		var split int
+		if early {
+			split = len(lines) - 1
+		}
+		askWithNotices(test, session, fake, lines[:split], lines[split:], 45)
+		checkMeasuredFill(test, session, 220000, true)
+		askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 63), windowCompleted("turn_2")}, 6)
+	}
+}
+
+// TestWindowReasoningBaseline checks totals across background completion and binding.
+func TestWindowReasoningBaseline(test *testing.T) {
+	var switched bool
+	for _, switched = range []bool{false, true} {
+		var order string
+		for _, order = range []string{"asked first", "background first", "reply only"} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			var request agent.SessionRequest = resumeRequest(test)
+			var background chan int = make(chan int, 1)
+			request.OnUnaskedTurn = func(origin string, turn agent.Turn) { background <- turn.ThinkingTokens }
+			var session *CodexSession = startOn(test, fake, request)
+			if switched {
+				var err error
+				_, err = session.SwitchModel(test.Context(), "other")
+				if err != nil {
+					test.Fatal(err)
+				}
+			}
+			var before []string = []string{windowStarted("background"), windowUsage("background"), windowCompleted("background")}
+			var after []string = []string{countedUsage("turn_1", "{}", "", 57), windowCompleted("turn_1")}
+			var thinking int = 12
+			if order == "asked first" {
+				before = []string{windowStarted("turn_1"), windowUsage("turn_1"), windowStarted("background"), countedUsage("background", "{}", "", 57), windowCompleted("background")}
+				after = []string{windowCompleted("turn_1")}
+				thinking = 45
+			} else if order == "background first" {
+				before = append(before, windowStarted("turn_1"))
+			}
+			askWithNotices(test, session, fake, before, after, thinking)
+			var count int
+			select {
+			case count = <-background:
+				if count != 57-thinking {
+					test.Errorf("%s switched %v background %d", order, switched, count)
+				}
+			default:
+				test.Error("missing background callback")
+			}
+			askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 63), windowCompleted("turn_2")}, 6)
+		}
+	}
+}
+
+// TestWindowPriorTotal sets the baseline at binding after a prior report.
+func TestWindowPriorTotal(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var session *CodexSession = startOn(test, fake, resumeRequest(test))
+	askWithNotices(test, session, fake, nil, []string{windowCompleted("turn_1")}, 0)
+	askWithNotices(test, session, fake, []string{windowUsage("turn_1")}, []string{windowStarted("turn_2"), countedUsage("turn_2", "{}", "", 57), windowCompleted("turn_2")}, 12)
 }

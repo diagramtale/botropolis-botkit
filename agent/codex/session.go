@@ -65,10 +65,19 @@ type CodexSession struct {
 	onWarning      func(warning string)
 }
 
+// earlyReport remembers where an unconfirmed turn first reported usage.
+// An unrelated ID must not advance the thread until its start is confirmed.
+type earlyReport struct {
+	latestTurn string
+	baseline   int
+	usage      *usageNotice
+}
+
 // runningTurn is one turn as its items come.
 type runningTurn struct {
 	previousModel bool
-	pendingUsage  map[string]*usageNotice
+	pendingUsage  map[string]*earlyReport
+	pendingWindow *usageNotice
 	identifier    string
 	origin        string
 	turn          agent.Turn
@@ -486,7 +495,7 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 		return agent.Turn{}, errors.New("codex: the session is stopped")
 	}
 	var asked *runningTurn = &runningTurn{origin: origin, progress: progress, startReasoning: session.reasoningTotal,
-		pendingUsage: make(map[string]*usageNotice), ended: make(chan agent.Turn, 1)}
+		pendingUsage: make(map[string]*earlyReport), ended: make(chan agent.Turn, 1)}
 	session.asked = asked
 	var parameters map[string]any = map[string]any{"threadId": session.thread, "input": textInput(question)}
 	var selection agent.CodexEffortSelection = session.selection
@@ -550,11 +559,16 @@ func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMes
 	session.mutex.Lock()
 	asked.identifier = answer.Turn.Identifier
 	// A delayed reply binds Ask but cannot reorder observed turns.
-	session.observeTurn(asked.identifier)
+	var early *runningTurn = session.others[asked.identifier]
+	if early == nil {
+		asked.startReasoning = session.reasoningTotal
+		session.observeTurn(asked)
+	} else {
+		session.observeTurn(early)
+	}
 	if !asked.previousModel {
 		session.awaitingModel = false
 	}
-	var early *runningTurn = session.others[asked.identifier]
 	var told func(running bool)
 	if early != nil && session.asked == asked {
 		early.origin = asked.origin
@@ -564,16 +578,11 @@ func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMes
 		session.asked = early
 		told = session.onTurnByItself
 	}
-	var pending *usageNotice = asked.pendingUsage[asked.identifier]
-	asked.pendingUsage = nil
-	if pending != nil {
-		if session.latestTurn == asked.identifier {
-			session.applyUsage(pending)
-		} else {
-			// A superseded turn still owns its reasoning, never the snapshot.
-			session.asked.turn.ThinkingTokens = pending.TokenUsage.Total.ReasoningOutputTokens - session.asked.startReasoning
-		}
+	if asked.pendingWindow != nil && session.latestTurn == asked.identifier && !session.awaitingModel {
+		session.recordWindow(asked.pendingWindow)
 	}
+	asked.pendingUsage = nil
+	asked.pendingWindow = nil
 	session.mutex.Unlock()
 	if told != nil {
 		told(false)
@@ -811,10 +820,28 @@ func (session *CodexSession) turnFor(identifier string) (*runningTurn, bool) {
 
 // observeTurn orders turns by first observation, whether notification or
 // reply. A replay cannot make a superseded turn current. Called under lock.
-func (session *CodexSession) observeTurn(identifier string) {
-	if identifier != "" && !session.seenTurns[identifier] {
-		session.seenTurns[identifier] = true
-		session.latestTurn = identifier
+func (session *CodexSession) observeTurn(running *runningTurn) {
+	var identifier string = running.identifier
+	if identifier == "" || session.seenTurns[identifier] {
+		return
+	}
+	session.seenTurns[identifier] = true
+	var pending *earlyReport
+	if session.asked != nil {
+		pending = session.asked.pendingUsage[identifier]
+		delete(session.asked.pendingUsage, identifier)
+		if pending != nil {
+			running.startReasoning = pending.baseline
+			session.recordReasoning(running, pending.usage)
+			if pending.latestTurn != session.latestTurn {
+				return
+			}
+		}
+		session.asked.pendingWindow = nil
+	}
+	session.latestTurn = identifier
+	if pending != nil {
+		session.acceptWindow(pending.usage)
 	}
 }
 
@@ -826,9 +853,10 @@ func (session *CodexSession) turnStarted(parameters json.RawMessage) {
 	}
 	session.mutex.Lock()
 	var began bool
-	_, began = session.turnFor(notice.Turn.Identifier)
+	var running *runningTurn
+	running, began = session.turnFor(notice.Turn.Identifier)
 	if notice.ThreadIdentifier == session.thread {
-		session.observeTurn(notice.Turn.Identifier)
+		session.observeTurn(running)
 	}
 	var told func(running bool) = session.onTurnByItself
 	session.mutex.Unlock()
@@ -928,52 +956,65 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 	var identifier string = notice.TurnIdentifier
 	var asked *runningTurn = session.asked
 	if asked != nil && asked.identifier == "" {
-		// Usage can precede both turn/started and the turn/start reply.
-		// Retain only the latest candidate per ID for this Ask. A later
-		// thread-wide measurement supersedes all earlier candidates.
 		if identifier == "" {
 			clear(asked.pendingUsage)
-			if session.awaitingModel && session.others[session.latestTurn] != nil {
-				// Keep fill only if the reply confirms the running turn.
-				// A report without a turn ID cannot confirm capacity.
-				notice.TokenUsage.ModelContextWindow = nil
-				asked.pendingUsage[session.latestTurn] = &notice
+		} else if !session.seenTurns[identifier] {
+			var pending *earlyReport = asked.pendingUsage[identifier]
+			if pending == nil {
+				pending = &earlyReport{latestTurn: session.latestTurn, baseline: session.reasoningTotal}
+				asked.pendingUsage[identifier] = pending
 			}
-		} else if !session.seenTurns[identifier] || identifier == session.latestTurn {
-			if session.awaitingModel || identifier != session.latestTurn {
-				asked.pendingUsage[identifier] = &notice
-				return
-			}
-			// This report replaces any candidate received before turn/started.
-			delete(asked.pendingUsage, identifier)
+			pending.usage = &notice
+			return
 		}
 	}
-	if identifier != "" && identifier != session.latestTurn {
+	if identifier == "" {
+		identifier = session.latestTurn
+	}
+	var running *runningTurn = session.others[identifier]
+	if asked != nil && asked.identifier == identifier {
+		running = asked
+	}
+	if identifier != session.latestTurn && running == nil {
 		return
 	}
-	session.applyUsage(&notice)
+	session.recordReasoning(running, &notice)
+	if identifier == session.latestTurn {
+		session.acceptWindow(&notice)
+	}
 }
 
-// applyUsage records a matching report with the session mutex held.
-func (session *CodexSession) applyUsage(notice *usageNotice) {
-	if !session.awaitingModel {
-		session.status.ContextTokens, session.fillKnown = notice.TokenUsage.Last.fill()
-		session.status.ContextWindow = 0
-		if notice.TokenUsage.ModelContextWindow != nil && *notice.TokenUsage.ModelContextWindow > 0 {
-			session.status.ContextWindow = *notice.TokenUsage.ModelContextWindow
-		}
-	}
-	session.reasoningTotal = notice.TokenUsage.Total.ReasoningOutputTokens
-	var running *runningTurn = session.asked
-	// Before binding, a named report belongs to its observed turn.
-	// A late report for a completed turn updates only the snapshot.
-	if notice.TurnIdentifier != "" && (running == nil || running.identifier != notice.TurnIdentifier) {
-		running = session.others[notice.TurnIdentifier]
-	} else if running != nil && running.identifier == "" && session.others[session.latestTurn] != nil {
-		running = session.others[session.latestTurn]
-	}
+// recordReasoning credits a running owner even if its window is stale.
+// Late totals cannot move the next turn's baseline backwards.
+func (session *CodexSession) recordReasoning(running *runningTurn, notice *usageNotice) {
+	var total int = notice.TokenUsage.Total.ReasoningOutputTokens
+	session.reasoningTotal = max(session.reasoningTotal, total)
 	if running != nil {
-		running.turn.ThinkingTokens = session.reasoningTotal - running.startReasoning
+		running.turn.ThinkingTokens = max(running.turn.ThinkingTokens, total-running.startReasoning)
+	}
+}
+
+// acceptWindow holds a switched model's measurement until the reply
+// confirms the current turn. Unnamed reports cannot confirm capacity.
+func (session *CodexSession) acceptWindow(notice *usageNotice) {
+	if !session.awaitingModel {
+		session.recordWindow(notice)
+		return
+	}
+	if session.asked != nil && session.asked.pendingUsage != nil {
+		if notice.TurnIdentifier == "" {
+			notice.TokenUsage.ModelContextWindow = nil
+		}
+		session.asked.pendingWindow = notice
+	}
+}
+
+// recordWindow replaces both measurements together under the session lock.
+func (session *CodexSession) recordWindow(notice *usageNotice) {
+	session.status.ContextTokens, session.fillKnown = notice.TokenUsage.Last.fill()
+	session.status.ContextWindow = 0
+	if notice.TokenUsage.ModelContextWindow != nil && *notice.TokenUsage.ModelContextWindow > 0 {
+		session.status.ContextWindow = *notice.TokenUsage.ModelContextWindow
 	}
 }
 

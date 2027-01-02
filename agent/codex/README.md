@@ -164,6 +164,15 @@ counts from a superseded turn's late report. `TestWindowUnnamedSwitchFill`
 checks that an unnamed count received during a switch is published only
 if the reply confirms the turn and no newer turn has started.
 
+A report that arrives before both start messages keeps its original
+place in the sequence when confirmed (`TestWindowObservationOrder`).
+A superseded running turn can still receive its own reasoning without
+replacing the newer context measurement (`TestWindowLateReasoning`).
+The thread's cumulative reasoning total supplies the baseline for each
+new turn, including background turns while a switch is pending.
+`TestWindowReasoningBaseline` and `TestWindowPriorTotal` check the
+background callback and subsequent turns.
+
 A model change clears both `ContextTokens` and `ContextWindow`. Selecting
 the same model preserves both. An old turn can finish reporting reasoning
 without restoring its fill. A fresh report for the new model supplies
