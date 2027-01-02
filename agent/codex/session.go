@@ -44,6 +44,10 @@ type CodexSession struct {
 	asked *runningTurn
 	// others are the turns the session runs that no Ask waits for, by id.
 	others map[string]*runningTurn
+	// Usage can arrive after Ask returns. Keep the latest turn until
+	// another starts. Only a turn/start reply confirms a model switch.
+	latestTurn    string
+	awaitingModel bool
 	// reasoningTotal is the thread's reasoning tokens so far.
 	reasoningTotal int
 	// compactions are told each compaction's end.
@@ -540,6 +544,10 @@ func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMes
 	}
 	session.mutex.Lock()
 	asked.identifier = answer.Turn.Identifier
+	if !asked.previousModel {
+		session.latestTurn = asked.identifier
+		session.awaitingModel = false
+	}
 	var early *runningTurn = session.others[asked.identifier]
 	var told func(running bool)
 	if early != nil && session.asked == asked {
@@ -623,10 +631,11 @@ func (session *CodexSession) SwitchModel(callContext context.Context, model stri
 		if session.asked != nil {
 			session.asked.previousModel = true
 		}
-		var other *runningTurn
-		for _, other = range session.others {
-			other.previousModel = true
+		// Keep counting the running turn's tokens while its window is unknown.
+		if session.asked == nil || session.asked.identifier != session.latestTurn {
+			session.latestTurn = ""
 		}
+		session.awaitingModel = true
 	}
 	session.selection = selection
 	session.status.Model = model
@@ -754,10 +763,6 @@ func (session *CodexSession) turnFor(identifier string) (*runningTurn, bool) {
 		return other, false
 	}
 	other = &runningTurn{identifier: identifier, startReasoning: session.reasoningTotal}
-	// A turn can start before turn/start replies with its identifier.
-	if session.asked != nil && session.asked.identifier == "" {
-		other.previousModel = session.asked.previousModel
-	}
 	session.others[identifier] = other
 	return other, true
 }
@@ -771,6 +776,9 @@ func (session *CodexSession) turnStarted(parameters json.RawMessage) {
 	session.mutex.Lock()
 	var began bool
 	_, began = session.turnFor(notice.Turn.Identifier)
+	if began && notice.ThreadIdentifier == session.thread {
+		session.latestTurn = notice.Turn.Identifier
+	}
 	var told func(running bool) = session.onTurnByItself
 	session.mutex.Unlock()
 	if began && told != nil {
@@ -866,17 +874,11 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 	if session.thread == "" || notice.ThreadIdentifier != session.thread {
 		return
 	}
-	// A named report belongs to a running turn. Never create a turn for a
-	// late report, as that would give it the current model.
-	var source *runningTurn = session.asked
-	if notice.TurnIdentifier != "" && (source == nil || source.identifier != notice.TurnIdentifier) {
-		source = session.others[notice.TurnIdentifier]
-		if source == nil {
-			return
-		}
+	if notice.TurnIdentifier != "" && notice.TurnIdentifier != session.latestTurn {
+		return
 	}
 	session.status.ContextTokens = notice.TokenUsage.Last.InputTokens + notice.TokenUsage.Last.OutputTokens
-	if source == nil || !source.previousModel {
+	if !session.awaitingModel {
 		session.status.ContextWindow = 0
 		if notice.TokenUsage.ModelContextWindow != nil && *notice.TokenUsage.ModelContextWindow > 0 {
 			session.status.ContextWindow = *notice.TokenUsage.ModelContextWindow

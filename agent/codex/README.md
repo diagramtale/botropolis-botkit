@@ -150,7 +150,10 @@ settings, lockdown, filtering and restricted effective policies.
 Only the active thread supplies usage. A successful model change, session
 loss or a report with missing, null or nonpositive capacity leaves
 `Status().ContextWindow` at zero (unknown) until a fresh matching report.
-Reports from turns running before a switch cannot restore the old capacity.
+After a switch, capacity stays unknown until Codex answers a turn start
+for the selected model and reports usage. Unsolicited turns cannot confirm
+a switch. A report naming the latest turn still applies after `Ask`
+returns. A newer turn supersedes it.
 See `TestReviewOtherThread`, `TestReviewUsageMissing`, `TestReviewUsageNull`
 and `TestWindowSwitchAndLoss`.
 

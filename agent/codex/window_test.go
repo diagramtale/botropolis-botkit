@@ -3,8 +3,11 @@
 package codex
 
 import (
+	"context"
+	"errors"
 	"os/exec"
 	"testing"
+	"time"
 
 	"github.com/diagramtale/botropolis-botkit/agent"
 )
@@ -42,9 +45,13 @@ func TestReviewOtherThread(test *testing.T) {
 
 func checkMissingWindow(test *testing.T, fields string) {
 	var session *CodexSession = startOn(test, newFakeAppServer(test), resumeRequest(test))
-	reportWindow(session, recordedThread, `,"modelContextWindow":258400`)
+	var err error
+	_, err = session.Ask("chat", "hello", nil)
+	if err != nil {
+		test.Fatal(err)
+	}
 	checkWindow(test, session, 258400)
-	reportWindow(session, recordedThread, fields)
+	session.usageUpdated([]byte(`{"threadId":"` + recordedThread + `","turnId":"turn_1","tokenUsage":{"last":{"inputTokens":220000}` + fields + `}}`))
 	checkWindow(test, session, 0)
 	if session.Status().ContextTokens != 220000 {
 		test.Fatal("lost active fill")
@@ -76,6 +83,18 @@ func TestWindowSwitchAndLoss(test *testing.T) {
 	checkWindow(test, session, 0)
 	var late []byte = []byte(`{"threadId":"` + recordedThread + `","turnId":"turn_1","tokenUsage":{"modelContextWindow":258400}}`)
 	session.usageUpdated(late)
+	checkWindow(test, session, 0)
+	fake.mutex.Lock()
+	fake.current = "unasked"
+	fake.mutex.Unlock()
+	fake.playTurn()
+	// A subsequent RPC fences the replay on the same output pipe.
+	_, err = session.WindowConfig(test.Context())
+	if err != nil || len(fake.requests("turn/start")) != 1 {
+		test.Fatalf("unexpected start or read failure: %v", err)
+	}
+	checkWindow(test, session, 0)
+	reportWindow(session, recordedThread, `,"modelContextWindow":258400`)
 	checkWindow(test, session, 0)
 	fake.mutex.Lock()
 	fake.turnLines = []string{
@@ -164,5 +183,84 @@ func TestWindowConfigFailure(test *testing.T) {
 			test.Fatalf("failed read: %+v %v", limits, err)
 		}
 		checkWindow(test, session, 400000)
+	}
+}
+
+// TestWindowNonpositive invalidates unusable measurements.
+func TestWindowNonpositive(test *testing.T) {
+	checkMissingWindow(test, `,"modelContextWindow":0`)
+	checkMissingWindow(test, `,"modelContextWindow":-1`)
+}
+
+// TestWindowExitBeforeEOF observes process death while the pipe remains open.
+func TestWindowExitBeforeEOF(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var session *CodexSession = startOn(test, fake, resumeRequest(test))
+	reportWindow(session, recordedThread, `,"modelContextWindow":258400`)
+	checkWindow(test, session, 258400)
+	fake.stopOnce.Do(func() { close(fake.exited) })
+	test.Cleanup(func() { _ = fake.output.Close() })
+	checkWindow(test, session, 0)
+}
+
+// TestWindowUnansweredRead checks cancellation and EOF after the request arrives.
+func TestWindowUnansweredRead(test *testing.T) {
+	var expected error
+	for _, expected = range []error{context.Canceled, errConnectionClosed} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.unansweredRead = make(chan struct{})
+		var session *CodexSession = startOn(test, fake, resumeRequest(test))
+		var callContext context.Context
+		var cancel context.CancelFunc
+		callContext, cancel = context.WithCancel(test.Context())
+		var result chan error = make(chan error, 1)
+		var read func() = func() {
+			var limits WindowConfig
+			var err error
+			limits, err = session.WindowConfig(callContext)
+			if limits != (WindowConfig{}) {
+				err = errors.New("unexpected limits")
+			}
+			result <- err
+		}
+		go read()
+		select {
+		case <-fake.unansweredRead:
+		case <-time.After(3 * time.Second):
+			cancel()
+			test.Fatal("no request")
+		}
+		if expected == errConnectionClosed {
+			_ = fake.output.Close()
+		} else {
+			cancel()
+		}
+		var err error
+		select {
+		case err = <-result:
+		case <-time.After(3 * time.Second):
+			err = errors.New("read did not return")
+		}
+		cancel()
+		if !errors.Is(err, expected) {
+			test.Fatalf("wanted %v, got %v", expected, err)
+		}
+	}
+}
+
+// TestWindowSupersededTurn keeps the latest measurement across delayed reports.
+func TestWindowSupersededTurn(test *testing.T) {
+	var session *CodexSession = startOn(test, newFakeAppServer(test), resumeRequest(test))
+	var err error
+	for range 2 {
+		_, err = session.Ask("chat", "hello", nil)
+		if err != nil {
+			test.Fatal(err)
+		}
+	}
+	var before agent.Status = session.Status()
+	session.usageUpdated([]byte(`{"threadId":"` + recordedThread + `","turnId":"turn_1","tokenUsage":{"modelContextWindow":null}}`))
+	if session.Status() != before || before.ContextWindow != 258400 {
+		test.Fatalf("superseded report changed %+v to %+v", before, session.Status())
 	}
 }

@@ -74,6 +74,7 @@ type fakeAppServer struct {
 	policyLayers       []any
 	configurationReply map[string]any
 	denyRead           bool
+	unansweredRead     chan struct{}
 	denyThread         bool
 	// account is account/read's account, nil when signed out.
 	account map[string]any
@@ -309,6 +310,10 @@ func (fake *fakeAppServer) answer(request receivedMessage) {
 			{"name": "broken", "authStatus": "unsupported", "runtimeStatus": "failed", "tools": map[string]any{}, "toolsError": "exited"},
 		}, "nextCursor": nil}
 	case "config/read":
+		if fake.unansweredRead != nil {
+			close(fake.unansweredRead)
+			return
+		}
 		if fake.denyRead {
 			fake.sendJSON(map[string]any{"id": request.Identifier, "error": map[string]any{"code": -32000, "message": "read denied"}})
 			return
