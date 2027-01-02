@@ -74,7 +74,6 @@ type CodexSession struct {
 type earlyReport struct {
 	increments           []reasoningSample
 	requiresConfirmation bool
-	unnamedTotal         int
 	order                uint64
 	usage                *usageNotice
 }
@@ -848,8 +847,14 @@ func (session *CodexSession) observeTurn(running *runningTurn) {
 		for _, increment = range pending.increments {
 			session.recordReasoning(increment.order, running, increment.total, false)
 		}
-		if running.order > session.latestOrder && pending.unnamedTotal > session.latestReasoning() {
-			session.recordReasoning(running.order, running, pending.unnamedTotal, true)
+		if running.order > session.latestOrder {
+			// Claim only unnamed increments received after this candidate.
+			var sample reasoningRange
+			for _, sample = range session.reasoning {
+				if sample.owner == nil && sample.provisional && running.order < sample.order {
+					session.recordReasoning(running.order, running, sample.total, true)
+				}
+			}
 		}
 	} else {
 		session.observation++
@@ -952,7 +957,10 @@ func (session *CodexSession) turnCompleted(parameters json.RawMessage) {
 		}
 	}
 	var askedTurn bool = running == session.asked
-	if !askedTurn {
+	if askedTurn {
+		// The reader can receive more usage before Ask wakes up.
+		session.asked = nil
+	} else {
 		delete(session.others, running.identifier)
 	}
 	var unasked func(origin string, turn agent.Turn) = session.onUnaskedTurn
@@ -1012,7 +1020,12 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 	var running *runningTurn = session.activeTurn(identifier)
 	var order uint64 = session.seenTurns[identifier]
 	var total int = notice.TokenUsage.Total.ReasoningOutputTokens
-	if running != nil && total > session.latestReasoning() {
+	if provisional && running == nil {
+		// An unnamed report advances the thread even if none of the
+		// possible owners ever starts. Keep it available to earlier IDs.
+		session.observation++
+		order = session.observation
+	} else if running != nil && total > session.latestReasoning() {
 		order = session.incrementOrder(order, running.lastTotal)
 	}
 	session.recordReasoning(order, running, total, provisional)
@@ -1055,10 +1068,7 @@ func (session *CodexSession) replacePendingWindows(notice *usageNotice) bool {
 		replacement.TokenUsage.Total = candidate.usage.TokenUsage.Total
 		candidate.usage = &replacement
 		candidate.requiresConfirmation = session.awaitingModel
-		if !active {
-			candidate.unnamedTotal = max(candidate.unnamedTotal, total)
-			notice.TokenUsage.Total.ReasoningOutputTokens = 0
-		} else if replacement.TokenUsage.Total.ReasoningOutputTokens == total {
+		if !active || replacement.TokenUsage.Total.ReasoningOutputTokens == total {
 			matched = true
 		}
 	}
@@ -1148,7 +1158,7 @@ func (session *CodexSession) recordReasoning(order uint64, running *runningTurn,
 		var equal bool = prior.total == total
 		// Repeated totals add nothing. A pending named report can confirm
 		// an unnamed increment, but never change an emitted callback.
-		var confirms bool = equal && prior.provisional && !provisional
+		var confirms bool = equal && prior.provisional && (prior.owner != nil && !provisional || prior.owner == nil && order < prior.order)
 		if confirms && prior.owner == running && running != nil {
 			prior.provisional = false
 			return
@@ -1167,7 +1177,6 @@ func (session *CodexSession) recordReasoning(order uint64, running *runningTurn,
 		}
 	} else {
 		session.reasoning = append(session.reasoning, sample)
-
 	}
 	if running != nil {
 		running.lastTotal = max(running.lastTotal, total)

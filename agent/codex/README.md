@@ -188,7 +188,10 @@ turn’s original order. Its freshness depends on when the replacement
 arrived. `TestWindowFreshReplacement` checks reports before and after
 Ask returns, including measured zero and missing capacity.
 `TestWindowUnnamedPrior` checks that a completed turn cannot consume
-a pending turn’s unnamed increment.
+a pending turn’s unnamed increment. Completion ends ownership immediately,
+even when Ask has yet to return. An unnamed total between turns advances
+the thread baseline even if a speculative ID never starts. See
+`TestWindowCompletionGap` and `TestWindowUnclaimedTotal`.
 A superseded running turn can still receive its own reasoning without
 replacing the newer context measurement (`TestWindowLateReasoning`).
 The thread's cumulative reasoning total supplies the baseline for each

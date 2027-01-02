@@ -1395,9 +1395,7 @@ func TestWindowFreshReplacement(test *testing.T) {
 		for _, field = range []string{"", `,"modelContextWindow":null`, `,"modelContextWindow":0`, `,"modelContextWindow":-1`, `,"modelContextWindow":600000`} {
 			checkFreshReplacement(test, bound, "background", field, 420000)
 			checkFreshReplacement(test, bound, "background", field, 0)
-			if !bound {
-				checkFreshReplacement(test, bound, "", field, 220000)
-			}
+			checkFreshReplacement(test, bound, "", field, 220000)
 		}
 	}
 }
@@ -1557,25 +1555,80 @@ func TestWindowPendingIncrements(test *testing.T) {
 
 // TestWindowSameOwner preserves progress when a named repeat confirms an estimate.
 func TestWindowSameOwner(test *testing.T) {
+	checkSameOwner(test, false)
+	checkSameOwner(test, true)
+}
+
+func checkSameOwner(test *testing.T, pending bool) {
+	test.Helper()
 	var fake *fakeAppServer = newFakeAppServer(test)
 	var message string = windowMessage("turn_1")
 	var session *CodexSession = startOn(test, fake, resumeRequest(test))
+	var unnamed string = countedUsage("", `{"inputTokens":220000}`, "", 57)
+	var expectedSteps []int = []int{45, 57, 57}
 	fake.mutex.Lock()
-	fake.turnLines = []string{windowUsage("turn_1"), message, countedUsage("unknown", "{}", "", 57), countedUsage("", `{"inputTokens":220000}`, "", 57), message, countedUsage("turn_1", `{"inputTokens":220000}`, "", 57), message, windowCompleted("turn_1")}
+	fake.turnLines = []string{message, countedUsage("turn_1", `{"inputTokens":220000}`, "", 57), message, windowCompleted("turn_1")}
+	if pending {
+		fake.beforeTurnAnswer = []string{windowUsage("turn_1"), countedUsage("", "{}", "", 50), unnamed}
+		expectedSteps = expectedSteps[1:]
+	} else {
+		fake.turnLines = append([]string{windowUsage("turn_1"), message, countedUsage("unknown", "{}", "", 57), unnamed}, fake.turnLines...)
+	}
 	fake.mutex.Unlock()
 	var progress []int
 	var turn agent.Turn
 	var err error
 	turn, err = session.Ask("chat", "same owner", func(current agent.Turn) { progress = append(progress, current.ThinkingTokens) })
-	if err != nil || turn.ThinkingTokens != 57 || len(turn.Steps) != 3 || len(progress) != 3 {
+	if err != nil || turn.ThinkingTokens != 57 || len(turn.Steps) != len(expectedSteps) || len(progress) != len(expectedSteps) {
 		test.Fatalf("got %+v progress %v error %v", turn, progress, err)
 	}
 	var index, expected int
-	for index, expected = range []int{45, 57, 57} {
+	for index, expected = range expectedSteps {
 		if progress[index] != expected || turn.Steps[index].ThinkingTokens != expected {
 			test.Errorf("step %d got %+v progress %v", index, turn.Steps, progress)
 		}
 	}
 	checkMeasuredFill(test, session, 220000, true)
 	askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 63), windowCompleted("turn_2")}, 6)
+}
+
+// TestWindowCompletionGap keeps an unnamed thread total across Ask cleanup.
+func TestWindowCompletionGap(test *testing.T) {
+	var candidate string
+	for _, candidate = range []string{"unknown", "background"} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var session *CodexSession
+		var callbacks <-chan agent.Turn
+		session, callbacks = windowCallbacks(test, fake)
+		var expected int = 37
+		var total int = 57
+		var lines []string = []string{countedUsage("turn_1", "{}", "", 20), windowUsage(candidate), windowMessage("turn_1")}
+		var gap string = windowCompleted("turn_1") + "\n" + countedUsage("", `{"inputTokens":420000}`, "", 57) + "\n" + windowStarted("background")
+		if candidate == "unknown" {
+			expected = 6
+			total = 63
+			gap += "\n" + countedUsage("background", `{"inputTokens":420000}`, "", total)
+		}
+		checkWindowSteps(test, askWithNotices(test, session, fake, nil, append(lines, gap, windowMessage("background"), windowCompleted("background")), 20), 20)
+		var turn agent.Turn
+		select {
+		case turn = <-callbacks:
+			checkWindowSteps(test, turn, expected)
+		case <-time.After(time.Second):
+			test.Fatal("missing callback")
+		}
+		checkMeasuredFill(test, session, 420000, true)
+		askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", total+6), windowCompleted("turn_2")}, 6)
+	}
+}
+
+// TestWindowUnclaimedTotal checks a new Ask after a speculative report.
+func TestWindowUnclaimedTotal(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var session *CodexSession = startOn(test, fake, resumeRequest(test))
+	askWithNotices(test, session, fake, nil, []string{countedUsage("turn_1", "{}", "", 20), windowCompleted("turn_1")}, 20)
+	fake.send(windowUsage("unknown"))
+	fake.send(countedUsage("", `{"inputTokens":420000}`, "", 57))
+	checkWindowSteps(test, askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", `{"inputTokens":220000}`, "", 63), windowMessage("turn_2"), windowCompleted("turn_2")}, 6), 6)
+	checkMeasuredFill(test, session, 220000, true)
 }
