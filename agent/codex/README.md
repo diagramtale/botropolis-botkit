@@ -168,7 +168,11 @@ if the reply confirms the turn and no newer turn has started.
 A report that arrives before both start messages keeps its original
 place in the sequence when confirmed. `TestWindowObservationOrder`
 compares the background callback's count, validity and capacity with
-the snapshot after binding.
+the snapshot after binding. It covers two early reports with either
+start order, replay and unnamed updates. `TestWindowFreshSecond` checks
+that the later requested turn can restore capacity. An unnamed update
+can replace the pending fill while preserving the named turn's reasoning
+and order (`TestWindowUnnamedPending`).
 A superseded running turn can still receive its own reasoning without
 replacing the newer context measurement (`TestWindowLateReasoning`).
 The thread's cumulative reasoning total supplies the baseline for each

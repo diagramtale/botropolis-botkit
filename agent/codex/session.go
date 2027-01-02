@@ -50,6 +50,8 @@ type CodexSession struct {
 	// Keep identifiers only, so a replay cannot become the latest turn.
 	seenTurns     map[string]bool
 	latestTurn    string
+	observation   uint64
+	latestOrder   uint64
 	awaitingModel bool
 	// reasoningTotal is the thread's reasoning tokens so far.
 	reasoningTotal int
@@ -68,13 +70,14 @@ type CodexSession struct {
 // earlyReport remembers where an unconfirmed turn first reported usage.
 // An unrelated ID must not advance the thread until its start is confirmed.
 type earlyReport struct {
-	latestTurn string
-	baseline   int
-	usage      *usageNotice
+	order    uint64
+	baseline int
+	usage    *usageNotice
 }
 
 // runningTurn is one turn as its items come.
 type runningTurn struct {
+	order         uint64
 	previousModel bool
 	pendingUsage  map[string]*earlyReport
 	pendingWindow *usageNotice
@@ -830,15 +833,22 @@ func (session *CodexSession) observeTurn(running *runningTurn) {
 	if session.asked != nil {
 		pending = session.asked.pendingUsage[identifier]
 		delete(session.asked.pendingUsage, identifier)
-		if pending != nil {
-			running.startReasoning = pending.baseline
-			session.recordReasoning(running, pending.usage)
-			if pending.latestTurn != session.latestTurn {
-				return
-			}
-		}
+	}
+	if pending != nil {
+		running.order = pending.order
+		running.startReasoning = pending.baseline
+		session.recordReasoning(running, pending.usage)
+	} else {
+		session.observation++
+		running.order = session.observation
+	}
+	if running.order <= session.latestOrder {
+		return
+	}
+	if session.asked != nil {
 		session.asked.pendingWindow = nil
 	}
+	session.latestOrder = running.order
 	session.latestTurn = identifier
 	if pending != nil {
 		session.acceptWindow(pending.usage)
@@ -925,6 +935,20 @@ func (session *CodexSession) turnCompleted(parameters json.RawMessage) {
 	}
 	var askedTurn bool = running == session.asked
 	if !askedTurn {
+		// The callback can precede confirmation of an earlier sample.
+		// Use that sample only for this callback's cumulative delta.
+		if session.asked != nil {
+			var earlier *earlyReport
+			var baseline int = running.startReasoning
+			var total int = baseline + turn.ThinkingTokens
+			for _, earlier = range session.asked.pendingUsage {
+				var prior int = earlier.usage.TokenUsage.Total.ReasoningOutputTokens
+				if earlier.order < running.order && prior < total {
+					baseline = max(baseline, prior)
+				}
+			}
+			turn.ThinkingTokens = total - baseline
+		}
 		delete(session.others, running.identifier)
 	}
 	var unasked func(origin string, turn agent.Turn) = session.onUnaskedTurn
@@ -957,11 +981,22 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 	var asked *runningTurn = session.asked
 	if asked != nil && asked.identifier == "" {
 		if identifier == "" {
-			clear(asked.pendingUsage)
+			// An unnamed replacement changes the measurement, never the
+			// identity or first observation of an outstanding report.
+			var candidate *earlyReport
+			for _, candidate = range asked.pendingUsage {
+				if candidate.order > session.latestOrder {
+					var replacement usageNotice = notice
+					replacement.TokenUsage.ModelContextWindow = nil
+					replacement.TokenUsage.Total.ReasoningOutputTokens = max(candidate.usage.TokenUsage.Total.ReasoningOutputTokens, notice.TokenUsage.Total.ReasoningOutputTokens)
+					candidate.usage = &replacement
+				}
+			}
 		} else if !session.seenTurns[identifier] {
 			var pending *earlyReport = asked.pendingUsage[identifier]
 			if pending == nil {
-				pending = &earlyReport{latestTurn: session.latestTurn, baseline: session.reasoningTotal}
+				session.observation++
+				pending = &earlyReport{order: session.observation, baseline: session.reasoningTotal}
 				asked.pendingUsage[identifier] = pending
 			}
 			pending.usage = &notice
@@ -975,7 +1010,7 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 	if asked != nil && asked.identifier == identifier {
 		running = asked
 	}
-	if identifier != session.latestTurn && running == nil {
+	if identifier != session.latestTurn && running == nil && !session.seenTurns[identifier] {
 		return
 	}
 	session.recordReasoning(running, &notice)
@@ -989,8 +1024,27 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 func (session *CodexSession) recordReasoning(running *runningTurn, notice *usageNotice) {
 	var total int = notice.TokenUsage.Total.ReasoningOutputTokens
 	session.reasoningTotal = max(session.reasoningTotal, total)
-	if running != nil {
-		running.turn.ThinkingTokens = max(running.turn.ThinkingTokens, total-running.startReasoning)
+	if running == nil {
+		return
+	}
+	running.turn.ThinkingTokens = max(running.turn.ThinkingTokens, total-running.startReasoning)
+	if session.asked == nil || session.asked.pendingUsage == nil {
+		return
+	}
+	// A confirmed earlier sample belongs in the baseline of later turns,
+	// even when their start notifications arrived in reverse order.
+	var later *earlyReport
+	for _, later = range session.asked.pendingUsage {
+		if later.order > running.order {
+			later.baseline = max(later.baseline, total)
+		}
+	}
+	var other *runningTurn
+	for _, other = range session.others {
+		if other.order > running.order && total > other.startReasoning {
+			other.turn.ThinkingTokens = max(0, other.turn.ThinkingTokens-(total-other.startReasoning))
+			other.startReasoning = total
+		}
 	}
 }
 
