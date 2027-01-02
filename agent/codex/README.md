@@ -155,7 +155,11 @@ for the selected model and reports usage. Unsolicited turns cannot confirm
 a switch. A report naming the latest turn still applies after `Ask`
 returns. A newer turn supersedes it, even if the old start is replayed.
 A report received before the start reply can supply the new capacity
-once the reply confirms its turn ID.
+once the reply confirms its turn ID. A delayed reply cannot displace
+a newer turn's measurement. Named reasoning counts belong to their
+own turn even when another `Ask` is waiting for its start reply.
+`TestWindowDelayedReply` and `TestWindowReasoningIdentity` cover these
+orderings.
 
 A model change clears both `ContextTokens` and `ContextWindow`. Selecting
 the same model preserves both. An old turn can finish reporting reasoning

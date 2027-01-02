@@ -557,3 +557,89 @@ func TestWindowMeasuredZero(test *testing.T) {
 	<-session.link.done
 	checkMeasuredFill(test, session, 0, false)
 }
+
+// TestWindowDelayedReply keeps a newer background measurement across binding.
+func TestWindowDelayedReply(test *testing.T) {
+	var switched bool
+	for _, switched = range []bool{false, true} {
+		var field string
+		for _, field = range []string{"", `,"modelContextWindow":null`, `,"modelContextWindow":0`, `,"modelContextWindow":400000`} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			var session *CodexSession
+			var identifier string = "turn_1"
+			var expected int
+			if switched {
+				session = switchedSession(test, fake)
+				identifier = "turn_2"
+			} else {
+				session = startOn(test, fake, resumeRequest(test))
+				if field == `,"modelContextWindow":400000` {
+					expected = 400000
+				}
+			}
+			fake.mutex.Lock()
+			fake.beforeTurnAnswer = []string{windowStarted(identifier),
+				`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + recordedThread + `","turnId":"` + identifier + `","tokenUsage":{"last":{"inputTokens":14147},"total":{"reasoningOutputTokens":45},"modelContextWindow":258400}}}`,
+				windowStarted("background"),
+				`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + recordedThread + `","turnId":"background","tokenUsage":{"last":{"inputTokens":220000},"total":{"reasoningOutputTokens":57}` + field + `}}}`, windowCompleted("background")}
+			fake.turnLines = []string{windowCompleted(identifier)}
+			fake.mutex.Unlock()
+			var turn agent.Turn
+			var err error
+			turn, err = session.Ask("chat", "delayed", nil)
+			if err != nil || turn.ThinkingTokens != 45 {
+				test.Errorf("thinking %d, %v", turn.ThinkingTokens, err)
+			}
+			checkWindow(test, session, expected)
+			if switched {
+				checkMeasuredFill(test, session, 0, false)
+			} else if session.Status().ContextTokens != 220000 {
+				test.Errorf("lost background fill: %+v", session.Status())
+			}
+		}
+	}
+}
+
+// TestWindowReasoningIdentity excludes a late prior or background turn from Ask.
+func TestWindowReasoningIdentity(test *testing.T) {
+	var scenario string
+	for _, scenario = range []string{"prior", "background", "switch"} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var request agent.SessionRequest = resumeRequest(test)
+		request.Effort = ""
+		var session *CodexSession
+		var ready chan struct{} = make(chan struct{})
+		if scenario == "switch" {
+			request.OnUnaskedTurn = func(origin string, turn agent.Turn) {
+				<-ready
+				var err error
+				_, err = session.SwitchModel(test.Context(), "other")
+				if err != nil {
+					test.Error(err)
+				}
+			}
+		}
+		session = startOn(test, fake, request)
+		close(ready)
+		var err error
+		var identifier string = "turn_1"
+		var lines []string = []string{windowStarted("background"), windowUsage("background"), windowCompleted("background")}
+		if scenario == "prior" {
+			_, err = session.Ask("chat", "prior", nil)
+			if err != nil {
+				test.Fatal(err)
+			}
+			identifier = "turn_2"
+			lines = []string{windowUsage("turn_1")}
+		}
+		fake.mutex.Lock()
+		fake.beforeTurnAnswer = append(lines, windowStarted(identifier))
+		fake.turnLines = []string{windowCompleted(identifier)}
+		fake.mutex.Unlock()
+		var turn agent.Turn
+		turn, err = session.Ask("chat", "next", nil)
+		if err != nil || turn.ThinkingTokens != 0 {
+			test.Errorf("%s thinking %d, %v", scenario, turn.ThinkingTokens, err)
+		}
+	}
+}

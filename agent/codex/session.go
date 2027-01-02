@@ -549,8 +549,8 @@ func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMes
 	}
 	session.mutex.Lock()
 	asked.identifier = answer.Turn.Identifier
-	session.latestTurn = asked.identifier
-	session.seenTurns[asked.identifier] = true
+	// A delayed reply binds Ask but cannot reorder observed turns.
+	session.observeTurn(asked.identifier)
 	if !asked.previousModel {
 		session.awaitingModel = false
 	}
@@ -562,13 +562,17 @@ func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMes
 		early.ended = asked.ended
 		delete(session.others, asked.identifier)
 		session.asked = early
-		early.turn.ThinkingTokens = asked.turn.ThinkingTokens
 		told = session.onTurnByItself
 	}
 	var pending *usageNotice = asked.pendingUsage[asked.identifier]
 	asked.pendingUsage = nil
 	if pending != nil {
-		session.applyUsage(pending)
+		if session.latestTurn == asked.identifier {
+			session.applyUsage(pending)
+		} else {
+			// A superseded turn still owns its reasoning, never the snapshot.
+			session.asked.turn.ThinkingTokens = pending.TokenUsage.Total.ReasoningOutputTokens - session.asked.startReasoning
+		}
 	}
 	session.mutex.Unlock()
 	if told != nil {
@@ -805,6 +809,15 @@ func (session *CodexSession) turnFor(identifier string) (*runningTurn, bool) {
 	return other, true
 }
 
+// observeTurn orders turns by first observation, whether notification or
+// reply. A replay cannot make a superseded turn current. Called under lock.
+func (session *CodexSession) observeTurn(identifier string) {
+	if identifier != "" && !session.seenTurns[identifier] {
+		session.seenTurns[identifier] = true
+		session.latestTurn = identifier
+	}
+}
+
 // turnStarted notes a turn the agent begins by itself.
 func (session *CodexSession) turnStarted(parameters json.RawMessage) {
 	var notice turnNotice
@@ -814,9 +827,8 @@ func (session *CodexSession) turnStarted(parameters json.RawMessage) {
 	session.mutex.Lock()
 	var began bool
 	_, began = session.turnFor(notice.Turn.Identifier)
-	if began && notice.ThreadIdentifier == session.thread && !session.seenTurns[notice.Turn.Identifier] {
-		session.seenTurns[notice.Turn.Identifier] = true
-		session.latestTurn = notice.Turn.Identifier
+	if notice.ThreadIdentifier == session.thread {
+		session.observeTurn(notice.Turn.Identifier)
 	}
 	var told func(running bool) = session.onTurnByItself
 	session.mutex.Unlock()
@@ -928,10 +940,12 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 				asked.pendingUsage[session.latestTurn] = &notice
 			}
 		} else if !session.seenTurns[identifier] || identifier == session.latestTurn {
-			asked.pendingUsage[identifier] = &notice
 			if session.awaitingModel || identifier != session.latestTurn {
+				asked.pendingUsage[identifier] = &notice
 				return
 			}
+			// This report replaces any candidate received before turn/started.
+			delete(asked.pendingUsage, identifier)
 		}
 	}
 	if identifier != "" && identifier != session.latestTurn {
@@ -951,6 +965,13 @@ func (session *CodexSession) applyUsage(notice *usageNotice) {
 	}
 	session.reasoningTotal = notice.TokenUsage.Total.ReasoningOutputTokens
 	var running *runningTurn = session.asked
+	// Before binding, a named report belongs to its observed turn.
+	// A late report for a completed turn updates only the snapshot.
+	if notice.TurnIdentifier != "" && (running == nil || running.identifier != notice.TurnIdentifier) {
+		running = session.others[notice.TurnIdentifier]
+	} else if running != nil && running.identifier == "" && session.others[session.latestTurn] != nil {
+		running = session.others[session.latestTurn]
+	}
 	if running != nil {
 		running.turn.ThinkingTokens = session.reasoningTotal - running.startReasoning
 	}
