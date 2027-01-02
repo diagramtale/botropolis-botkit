@@ -392,3 +392,79 @@ func checkUnboundSwitch(test *testing.T, early bool) {
 		test.Fatalf("got %+v, thinking %d, %v", status, turn.ThinkingTokens, err)
 	}
 }
+
+// TestWindowPendingInvalidation keeps a later active report authoritative at binding.
+func TestWindowPendingInvalidation(test *testing.T) {
+	var field string
+	for _, field = range []string{"", `,"modelContextWindow":null`, `,"modelContextWindow":0`} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var session *CodexSession = switchedSession(test, fake)
+		fake.mutex.Lock()
+		fake.beforeTurnAnswer = []string{windowStarted("turn_2"), windowUsage("turn_2"),
+			`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + recordedThread + `","tokenUsage":{"last":{"inputTokens":220001},"total":{"reasoningOutputTokens":57}` + field + `}}}`}
+		fake.turnLines = []string{windowCompleted("turn_2")}
+		fake.mutex.Unlock()
+		var turn agent.Turn
+		var err error
+		turn, err = session.Ask("chat", "next", nil)
+		var status agent.Status = session.Status()
+		if err != nil || status.ContextWindow != 0 || status.ContextTokens != 220001 || turn.ThinkingTokens != 57 {
+			test.Errorf("field %q got %+v, thinking %d, %v", field, status, turn.ThinkingTokens, err)
+		}
+	}
+}
+
+// TestWindowUsageBeforeStart confirms usage that precedes even turn/started.
+func TestWindowUsageBeforeStart(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var session *CodexSession = switchedSession(test, fake)
+	fake.mutex.Lock()
+	fake.beforeTurnAnswer = []string{windowUsage("turn_2"),
+		`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + recordedThread + `","turnId":"unrelated","tokenUsage":{"modelContextWindow":258400}}}`,
+		`{"method":"thread/tokenUsage/updated","params":{"threadId":"foreign","tokenUsage":{}}}`}
+	fake.turnLines = []string{windowStarted("turn_2"), windowCompleted("turn_2")}
+	fake.mutex.Unlock()
+	var turn agent.Turn
+	var err error
+	turn, err = session.Ask("chat", "next", nil)
+	var status agent.Status = session.Status()
+	if err != nil || status.ContextWindow != 400000 || status.ContextTokens != 220000 || turn.ThinkingTokens != 45 {
+		test.Fatalf("got %+v, thinking %d, %v", status, turn.ThinkingTokens, err)
+	}
+}
+
+// TestWindowReasoningTakeover switches on either side of the turn/start reply.
+func TestWindowReasoningTakeover(test *testing.T) {
+	var before bool
+	for _, before = range []bool{true, false} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.beforeTurnAnswer = []string{windowStarted("turn_1"), windowUsage("turn_1")}
+		fake.turnLines = []string{windowCompleted("turn_1")}
+		if before {
+			fake.beforeTurnAnswer = append(fake.beforeTurnAnswer, windowCompleted("background"))
+		} else {
+			fake.turnLines = append([]string{windowCompleted("background")}, fake.turnLines...)
+		}
+		var request agent.SessionRequest = resumeRequest(test)
+		request.Effort = ""
+		var session *CodexSession
+		var ready chan struct{} = make(chan struct{})
+		request.OnUnaskedTurn = func(origin string, turn agent.Turn) {
+			<-ready
+			var err error
+			_, err = session.SwitchModel(test.Context(), "other")
+			if err != nil {
+				test.Error(err)
+			}
+		}
+		session = startOn(test, fake, request)
+		close(ready)
+		var turn agent.Turn
+		var err error
+		turn, err = session.Ask("chat", "first", nil)
+		var status agent.Status = session.Status()
+		if err != nil || status.Model != "other" || status.ContextTokens != 220000 || status.ContextWindow != 0 || turn.ThinkingTokens != 45 {
+			test.Errorf("before %v got %+v, thinking %d, %v", before, status, turn.ThinkingTokens, err)
+		}
+	}
+}

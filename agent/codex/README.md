@@ -157,8 +157,16 @@ returns. A newer turn supersedes it, even if the old start is replayed.
 A report received before the start reply can supply the new capacity
 once the reply confirms its turn ID. Switching during a turn preserves
 its fill and reasoning counts while invalidating its capacity.
-See `TestReviewOtherThread`, `TestReviewUsageMissing`, `TestReviewUsageNull`
-and `TestWindowSwitchAndLoss`.
+
+- `TestReviewOtherThread`, `TestReviewUsageMissing`, `TestReviewUsageNull`
+  and `TestWindowNonpositive` cover thread identity and invalidation.
+- `TestWindowSwitchAndLoss`, `TestWindowExitBeforeEOF` and `TestWindowReplay`
+  cover model changes, session loss and superseded turns.
+- `TestWindowEarlyUsage`, `TestWindowUsageBeforeStart` and
+  `TestWindowPendingInvalidation` cover confirmation and later reports
+  without a turn ID that supersede pending measurements.
+- `TestWindowSwitchBeforeReply` and `TestWindowReasoningTakeover` cover
+  fill and reasoning across a switch before or after confirmation.
 
 `CodexSession.WindowConfig(ctx)` reads the effective settings for the
 working folder from `config/read` on demand. `WindowConfig.ModelContextWindow`

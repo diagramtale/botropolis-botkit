@@ -67,7 +67,7 @@ type CodexSession struct {
 // runningTurn is one turn as its items come.
 type runningTurn struct {
 	previousModel bool
-	earlyUsage    *usageNotice
+	pendingUsage  map[string]*usageNotice
 	identifier    string
 	origin        string
 	turn          agent.Turn
@@ -485,7 +485,7 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 		return agent.Turn{}, errors.New("codex: the session is stopped")
 	}
 	var asked *runningTurn = &runningTurn{origin: origin, progress: progress, startReasoning: session.reasoningTotal,
-		ended: make(chan agent.Turn, 1)}
+		pendingUsage: make(map[string]*usageNotice), ended: make(chan agent.Turn, 1)}
 	session.asked = asked
 	var parameters map[string]any = map[string]any{"threadId": session.thread, "input": textInput(question)}
 	var selection agent.CodexEffortSelection = session.selection
@@ -561,11 +561,13 @@ func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMes
 		early.ended = asked.ended
 		delete(session.others, asked.identifier)
 		session.asked = early
-		if early.earlyUsage != nil {
-			session.applyUsage(early.earlyUsage)
-			early.earlyUsage = nil
-		}
+		early.turn.ThinkingTokens = asked.turn.ThinkingTokens
 		told = session.onTurnByItself
+	}
+	var pending *usageNotice = asked.pendingUsage[asked.identifier]
+	asked.pendingUsage = nil
+	if pending != nil {
+		session.applyUsage(pending)
 	}
 	session.mutex.Unlock()
 	if told != nil {
@@ -884,17 +886,23 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 	if session.thread == "" || notice.ThreadIdentifier != session.thread {
 		return
 	}
-	if notice.TurnIdentifier != "" && notice.TurnIdentifier != session.latestTurn {
-		return
-	}
-	// A turn may report before turn/start identifies the selected model's
-	// turn. Hold that report on its own turn until the reply binds it.
-	if session.awaitingModel && session.asked != nil && session.asked.identifier == "" {
-		var early *runningTurn = session.others[notice.TurnIdentifier]
-		if early != nil {
-			early.earlyUsage = &notice
-			return
+	var identifier string = notice.TurnIdentifier
+	var asked *runningTurn = session.asked
+	if asked != nil && asked.identifier == "" {
+		// Usage can precede both turn/started and the turn/start reply.
+		// Retain only the latest candidate per ID for this Ask. A later
+		// thread-wide measurement supersedes all earlier candidates.
+		if identifier == "" {
+			clear(asked.pendingUsage)
+		} else if !session.seenTurns[identifier] || identifier == session.latestTurn {
+			asked.pendingUsage[identifier] = &notice
+			if session.awaitingModel || identifier != session.latestTurn {
+				return
+			}
 		}
+	}
+	if identifier != "" && identifier != session.latestTurn {
+		return
 	}
 	session.applyUsage(&notice)
 }
