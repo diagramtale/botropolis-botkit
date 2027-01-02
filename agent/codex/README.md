@@ -56,8 +56,9 @@ sign-in, `accounts.go` a launcher's account outside a session.
   starts, and as a failure when it completes `failed` or `declined`.
   `turn/completed` ends it: its text is the last agent message;
   `failed` is failed with the turn's error, `interrupted` failed.
-  `ThinkingTokens` is the reasoning tokens the turn spent, from
-  `thread/tokenUsage/updated`, which also gives `Status` its context.
+  `ThinkingTokens` estimates the turn’s share of the cumulative reasoning
+  total confirmed at delivery. Each step records the estimate at that step.
+  `thread/tokenUsage/updated` also supplies the context reported by `Status`.
   A turn no `Ask` waits for goes to `OnUnaskedTurn`, `OnTurnByItself`
   told as it begins and ends.
 - `Interrupt` is `turn/interrupt`; `Steer` is `turn/steer` into the
@@ -203,6 +204,11 @@ before the background start. For overlapping confirmed turns, a report
 of 45 on A, 57 on B and 63 on A gives A 51 and B 12. B reaching 69
 then raises its estimate to 18. `TestWindowInterleavedTotals` checks
 the step estimates, repeated totals and the following Ask.
+`TestWindowOverlappingBaseline` checks that a callback delivering the
+increment from 45 to 57 leaves the first 45 available to earlier turns.
+If the callback instead delivered all 57, a late 45 adds nothing and
+the next 63 adds six. `TestWindowImmediateCallback` checks delivery
+order with a second background turn before the reply.
 
 A model change clears both `ContextTokens` and `ContextWindow`. Selecting
 the same model preserves both. An old turn can finish reporting reasoning

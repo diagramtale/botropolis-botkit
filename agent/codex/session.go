@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -56,6 +57,7 @@ type CodexSession struct {
 	awaitingModel bool
 	// reasoningTotal is the thread's reasoning tokens so far.
 	reasoningTotal int
+	reasoning      []reasoningRange
 	// compactions are told each compaction's end.
 	compactions []chan struct{}
 	// signingIn is the MCP server a sign-in was started for, empty for none;
@@ -73,7 +75,6 @@ type CodexSession struct {
 type earlyReport struct {
 	requiresConfirmation bool
 	order                uint64
-	baseline             int
 	usage                *usageNotice
 }
 
@@ -89,13 +90,8 @@ type runningTurn struct {
 	finalText string
 	// lastTotal is the latest cumulative sample attributed to this turn.
 	lastTotal int
-	// An unnamed increment is provisional until a matching named
-	// sample is confirmed or this turn delivers its estimate.
-	unnamed int
-	// startReasoning excludes earlier confirmed reasoning.
-	startReasoning int
-	progress       agent.ProgressReport
-	ended          chan agent.Turn
+	progress  agent.ProgressReport
+	ended     chan agent.Turn
 }
 
 // newSession is a session on server, not yet opened.
@@ -504,7 +500,7 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 		session.mutex.Unlock()
 		return agent.Turn{}, errors.New("codex: the session is stopped")
 	}
-	var asked *runningTurn = &runningTurn{origin: origin, progress: progress, startReasoning: session.reasoningTotal,
+	var asked *runningTurn = &runningTurn{origin: origin, progress: progress,
 		ended: make(chan agent.Turn, 1)}
 	session.asked = asked
 	var parameters map[string]any = map[string]any{"threadId": session.thread, "input": textInput(question)}
@@ -571,7 +567,6 @@ func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMes
 	// A delayed reply binds Ask but cannot reorder observed turns.
 	var early *runningTurn = session.others[asked.identifier]
 	if early == nil {
-		asked.startReasoning = session.reasoningTotal
 		session.observeTurn(asked)
 	} else {
 		session.observeTurn(early)
@@ -826,7 +821,7 @@ func (session *CodexSession) turnFor(identifier string) (*runningTurn, bool) {
 	if other != nil {
 		return other, false
 	}
-	other = &runningTurn{identifier: identifier, startReasoning: session.reasoningTotal}
+	other = &runningTurn{identifier: identifier}
 	session.others[identifier] = other
 	return other, true
 }
@@ -842,13 +837,6 @@ func (session *CodexSession) observeTurn(running *runningTurn) {
 	delete(session.pendingUsage, identifier)
 	if pending != nil {
 		running.order = pending.order
-		running.startReasoning = pending.baseline
-		var current *runningTurn = session.activeTurn(session.latestTurn)
-		if current != nil && current.unnamed > 0 && current.lastTotal == pending.usage.TokenUsage.Total.ReasoningOutputTokens && running.order > current.order {
-			current.subtractReasoning(current.unnamed)
-			current.lastTotal -= current.unnamed
-			current.unnamed = 0
-		}
 		session.recordReasoning(running.order, running, pending.usage.TokenUsage.Total.ReasoningOutputTokens, false)
 	} else {
 		session.observation++
@@ -955,16 +943,7 @@ func (session *CodexSession) turnCompleted(parameters json.RawMessage) {
 		delete(session.others, running.identifier)
 	}
 	var unasked func(origin string, turn agent.Turn) = session.onUnaskedTurn
-	// The callback spends only the delta known at completion. Do not
-	// charge that same range again if an earlier sample binds later.
-	if (askedTurn || unasked != nil) && turn.ThinkingTokens > 0 {
-		var pending *earlyReport
-		for _, pending = range session.pendingUsage {
-			if pending.order < running.order || running.unnamed > 0 {
-				pending.baseline = max(pending.baseline, running.lastTotal)
-			}
-		}
-	}
+	session.finishReasoning(running, askedTurn || unasked != nil)
 	var told func(running bool) = session.onTurnByItself
 	session.mutex.Unlock()
 	if askedTurn {
@@ -995,7 +974,7 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 		var pending *earlyReport = session.pendingUsage[identifier]
 		if pending == nil {
 			session.observation++
-			pending = &earlyReport{order: session.observation, baseline: session.reasoningTotal, requiresConfirmation: session.awaitingModel}
+			pending = &earlyReport{order: session.observation, requiresConfirmation: session.awaitingModel}
 			session.pendingUsage[identifier] = pending
 		} else {
 			notice.TokenUsage.Total.ReasoningOutputTokens = max(pending.usage.TokenUsage.Total.ReasoningOutputTokens, notice.TokenUsage.Total.ReasoningOutputTokens)
@@ -1058,70 +1037,86 @@ func (session *CodexSession) replacePendingWindows(notice *usageNotice) bool {
 	return false
 }
 
-// advanceBaseline removes earlier reasoning from the turn and its steps.
-func (running *runningTurn) advanceBaseline(order uint64, total int) {
-	if running == nil || running.order <= order || total <= running.startReasoning {
+// reasoningRange assigns the increment since the preceding cumulative
+// sample to one turn. Order zero reserves an already delivered estimate.
+type reasoningRange struct {
+	total       int
+	order       uint64
+	owner       *runningTurn
+	provisional bool
+	firstStep   int
+}
+
+// finishReasoning freezes only increments actually delivered to a caller.
+// A completed turn without a callback can still yield to a late sample.
+func (session *CodexSession) finishReasoning(running *runningTurn, delivered bool) {
+	var index int
+	for index = range session.reasoning {
+		var sample *reasoningRange = &session.reasoning[index]
+		if sample.owner == running {
+			sample.owner = nil
+			if delivered {
+				sample.order = 0
+				sample.provisional = false
+			}
+		}
+	}
+	// Keep a single boundary for the settled prefix.
+	for len(session.reasoning) > 1 && session.reasoning[0].order == 0 && session.reasoning[1].order == 0 {
+		session.reasoning = session.reasoning[1:]
+	}
+}
+
+// recordReasoning attributes only confirmed increments. A late earlier
+// sample can split a later owner's estimate until that estimate is delivered.
+func (session *CodexSession) recordReasoning(order uint64, running *runningTurn, total int, provisional bool) {
+	if total <= 0 {
 		return
 	}
-	var delta int = total - running.startReasoning
-	running.startReasoning = total
-	running.subtractReasoning(delta)
+	var index int = sort.Search(len(session.reasoning), func(index int) bool { return session.reasoning[index].total >= total })
+	var start int
+	if index > 0 {
+		start = session.reasoning[index-1].total
+	}
+	var sample reasoningRange = reasoningRange{total: total, order: order, owner: running, provisional: provisional}
+	if running != nil {
+		sample.firstStep = len(running.turn.Steps)
+	}
+	if index < len(session.reasoning) {
+		var prior *reasoningRange = &session.reasoning[index]
+		var equal bool = prior.total == total
+		// Repeated totals add nothing. A pending named report can confirm
+		// an unnamed increment, but never change an emitted callback.
+		var confirms bool = equal && prior.provisional && !provisional
+		var earlier bool = order < prior.order && (!equal || running != nil && running.lastTotal == 0)
+		if order == 0 || prior.order == 0 || (!confirms && !earlier) {
+			return
+		}
+		if prior.owner != nil {
+			prior.owner.subtractReasoning(prior.firstStep, total-start)
+		}
+		if equal {
+			session.reasoning[index] = sample
+		} else {
+			session.reasoning = slices.Insert(session.reasoning, index, sample)
+		}
+	} else {
+		session.reasoning = append(session.reasoning, sample)
+		session.reasoningTotal = total
+	}
+	if running != nil {
+		running.lastTotal = max(running.lastTotal, total)
+		running.turn.ThinkingTokens += total - start
+	}
 }
 
 // subtractReasoning keeps the final steps consistent with their turn.
-func (running *runningTurn) subtractReasoning(delta int) {
+func (running *runningTurn) subtractReasoning(firstStep, delta int) {
 	running.turn.ThinkingTokens = max(0, running.turn.ThinkingTokens-delta)
 	var index int
-	for index = range running.turn.Steps {
+	for index = firstStep; index < len(running.turn.Steps); index++ {
 		var step *agent.Step = &running.turn.Steps[index]
 		step.ThinkingTokens = max(0, step.ThinkingTokens-delta)
-	}
-}
-
-// recordReasoning accounts for a confirmed sample even after its owner ends.
-func (session *CodexSession) recordReasoning(order uint64, running *runningTurn, total int, provisional bool) {
-	if total == 0 {
-		return
-	}
-	var previous int = session.reasoningTotal
-	session.reasoningTotal = max(previous, total)
-	if running != nil {
-		if !provisional {
-			running.unnamed = 0
-		}
-		if total <= running.lastTotal {
-			return
-		}
-		// Once this owner has a sample, intervening confirmed increments
-		// belong to their own turns. Only the new suffix belongs here.
-		if running.lastTotal > 0 && total >= previous {
-			running.turn.ThinkingTokens += total - previous
-			running.lastTotal = total
-			if order < session.latestOrder {
-				return
-			}
-		} else {
-			running.lastTotal = total
-			running.turn.ThinkingTokens = max(running.turn.ThinkingTokens, total-running.startReasoning)
-		}
-	}
-	if order == 0 {
-		return
-	}
-	if provisional && running != nil && total > previous {
-		running.unnamed = total - previous
-		return
-	}
-	session.asked.advanceBaseline(order, total)
-	var later *earlyReport
-	for _, later = range session.pendingUsage {
-		if later.order > order {
-			later.baseline = max(later.baseline, total)
-		}
-	}
-	var other *runningTurn
-	for _, other = range session.others {
-		other.advanceBaseline(order, total)
 	}
 }
 

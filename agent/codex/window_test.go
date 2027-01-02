@@ -665,7 +665,7 @@ func countedUsage(identifier, counts, capacity string, total int) string {
 	return fmt.Sprintf(`{"method":"thread/tokenUsage/updated","params":{"threadId":"%s","turnId":"%s","tokenUsage":{"last":%s,"total":{"reasoningOutputTokens":%d}%s}}}`, recordedThread, identifier, counts, total, capacity)
 }
 
-func askWithNotices(test *testing.T, session *CodexSession, fake *fakeAppServer, before, after []string, thinking int) {
+func askWithNotices(test *testing.T, session *CodexSession, fake *fakeAppServer, before, after []string, thinking int) agent.Turn {
 	test.Helper()
 	fake.mutex.Lock()
 	fake.beforeTurnAnswer = before
@@ -677,6 +677,7 @@ func askWithNotices(test *testing.T, session *CodexSession, fake *fakeAppServer,
 	if err != nil || turn.ThinkingTokens != thinking {
 		test.Errorf("thinking %d, want %d, %v", turn.ThinkingTokens, thinking, err)
 	}
+	return turn
 }
 
 // TestWindowObservationOrder keeps usage before its start behind newer turns.
@@ -713,6 +714,9 @@ func startWindowOrder(test *testing.T, order string, switched bool, thinking int
 	var snapshot chan agent.Status = make(chan agent.Status, 1)
 	request.OnUnaskedTurn = func(origin string, turn agent.Turn) {
 		<-ready
+		if len(turn.Steps) > 0 {
+			checkWindowSteps(test, turn, thinking)
+		}
 		if turn.ThinkingTokens != thinking {
 			test.Errorf("%s background thinking %d", order, turn.ThinkingTokens)
 		}
@@ -1087,27 +1091,24 @@ func TestWindowImmediateCallback(test *testing.T) {
 			`{"method":"item/completed","params":{"threadId":"` + recordedThread + `","turnId":"background","item":{"type":"agentMessage","id":"message","text":"done"}}}`, windowCompleted("background")}
 		fake.turnLines = []string{windowCompleted(identifier)}
 		var request agent.SessionRequest = resumeRequest(test)
-		var session *CodexSession
-		var ready chan struct{} = make(chan struct{})
+		fake.beforeTurnAnswer = append(fake.beforeTurnAnswer, windowStarted("marker"), windowMessage("marker"), windowCompleted("marker"))
 		var calls int
 		request.OnUnaskedTurn = func(origin string, turn agent.Turn) {
-			<-ready
-			session.mutex.Lock()
-			defer session.mutex.Unlock()
 			calls++
-			if session.asked == nil || session.asked.identifier != "" {
-				test.Error("callback waited for binding")
-			}
-			if turn.ThinkingTokens != 57 || len(turn.Steps) != 1 || turn.Steps[0].ThinkingTokens != 57 {
-				test.Errorf("inconsistent callback %+v", turn)
+			if calls == 1 {
+				checkWindowSteps(test, turn, 57)
+				if turn.Text != "done" {
+					test.Error("marker overtook background")
+				}
+			} else if turn.Text != "marker" {
+				test.Errorf("unexpected callback %+v", turn)
 			}
 		}
-		session = startOn(test, fake, request)
-		close(ready)
+		var session *CodexSession = startOn(test, fake, request)
 		var turn agent.Turn
 		var err error
 		turn, err = session.Ask("chat", "first", nil)
-		if err != nil || calls != 1 || turn.ThinkingTokens != 0 {
+		if err != nil || calls != 2 || turn.ThinkingTokens != 0 {
 			test.Fatalf("%s calls %d thinking %d, %v", identifier, calls, turn.ThinkingTokens, err)
 		}
 		checkMeasuredFill(test, session, 220000, true)
@@ -1120,55 +1121,71 @@ func TestWindowImmediateCallback(test *testing.T) {
 func TestWindowLifetime(test *testing.T) {
 	var order string
 	for _, order = range []string{"before", "bound", "after", "older"} {
-		var fake *fakeAppServer
-		var session *CodexSession
-		var snapshot <-chan agent.Status
-		var identifier string
-		var older bool = order == "older"
-		var background int = 12
-		if older {
-			background = 0
+		var field string
+		for _, field = range []string{"", `,"modelContextWindow":null`, `,"modelContextWindow":0`, `,"modelContextWindow":-1`, `,"modelContextWindow":400000`} {
+			checkWindowLifetime(test, order, field, `{"inputTokens":220000}`)
 		}
-		fake, session, snapshot, identifier = startWindowOrder(test, order, older, background, true)
-		var first string = countedUsage(identifier, `{"inputTokens":14147}`, `,"modelContextWindow":258400`, 45)
-		var second string = countedUsage("background", `{"inputTokens":220000}`, `,"modelContextWindow":null`, 57)
-		var before []string = []string{first}
-		var after []string
-		var asked int = 45
-		var capacity int
-		var next string = "turn_2"
-		switch order {
-		case "before":
-			before = append(before, second)
-		case "bound":
-			after = []string{second}
-		case "older":
-			first = countedUsage("background", `{"inputTokens":14147}`, `,"modelContextWindow":258400`, 45)
-			before = []string{first, countedUsage(identifier, `{"inputTokens":220000}`, `,"modelContextWindow":400000`, 57)}
-			asked = 57
-			capacity = 400000
-			next = "turn_3"
-		}
-		askWithNotices(test, session, fake, append(before, windowStarted(identifier)), append(after, windowCompleted(identifier)), asked)
-		if order == "after" {
-			fake.send(second)
-		}
-		fake.send(windowStarted("background"))
-		if older {
-			fake.send(first)
-		}
-		fake.send(windowCompleted("background"))
-		var status agent.Status
-		select {
-		case status = <-snapshot:
-			if status.ContextTokens != 220000 || status.ContextWindow != capacity || status != session.Status() {
-				test.Errorf("%s got %+v", order, status)
-			}
-		case <-time.After(time.Second):
-			test.Fatal("missing callback")
-		}
-		askWithNotices(test, session, fake, nil, []string{countedUsage(next, "{}", "", 63), windowCompleted(next)}, 6)
+		checkWindowLifetime(test, order, "", "{}")
+		checkWindowLifetime(test, order, "", `{"inputTokens":0}`)
 	}
+}
+func checkWindowLifetime(test *testing.T, order, field, counts string) {
+	test.Helper()
+	var fake *fakeAppServer
+	var session *CodexSession
+	var snapshot <-chan agent.Status
+	var identifier string
+	var older bool = order == "older"
+	var background int = 12
+	if older {
+		background = 0
+	}
+	fake, session, snapshot, identifier = startWindowOrder(test, order, older, background, counts != "{}")
+	var first string = countedUsage(identifier, `{"inputTokens":14147}`, `,"modelContextWindow":258400`, 45)
+	var second string = countedUsage("background", counts, field, 57)
+	var before []string = []string{first}
+	var after []string
+	var asked int = 45
+	var capacity, fill int
+	if field == `,"modelContextWindow":400000` {
+		capacity = 400000
+	}
+	if counts == `{"inputTokens":220000}` {
+		fill = 220000
+	}
+	var next string = "turn_2"
+	switch order {
+	case "before":
+		before = append(before, second)
+	case "bound":
+		after = []string{second}
+	case "older":
+		first = countedUsage("background", `{"inputTokens":14147}`, `,"modelContextWindow":258400`, 45)
+		before = []string{first, countedUsage(identifier, counts, field, 57)}
+		asked = 57
+
+		next = "turn_3"
+	}
+	checkWindowSteps(test, askWithNotices(test, session, fake, append(before, windowStarted(identifier)), append(after, windowMessage(identifier), windowCompleted(identifier)), asked), asked)
+	if order == "after" {
+		fake.send(second)
+	}
+	fake.send(windowStarted("background"))
+	if older {
+		fake.send(first)
+	}
+	fake.send(windowMessage("background"))
+	fake.send(windowCompleted("background"))
+	var status agent.Status
+	select {
+	case status = <-snapshot:
+		if status.ContextTokens != fill || status.ContextWindow != capacity || status != session.Status() {
+			test.Errorf("%s got %+v", order, status)
+		}
+	case <-time.After(time.Second):
+		test.Fatal("missing callback")
+	}
+	askWithNotices(test, session, fake, nil, []string{countedUsage(next, "{}", "", 63), windowCompleted(next)}, 6)
 }
 
 // TestWindowInterleavedTotals counts only each owner's increments.
@@ -1180,8 +1197,8 @@ func TestWindowInterleavedTotals(test *testing.T) {
 		var callback chan agent.Turn = make(chan agent.Turn, 1)
 		request.OnUnaskedTurn = func(origin string, turn agent.Turn) { callback <- turn }
 		var session *CodexSession = startOn(test, fake, request)
-		var message string = `{"method":"item/completed","params":{"threadId":"` + recordedThread + `","turnId":"background","item":{"type":"agentMessage","id":"message","text":"done"}}}`
-		var lines []string = []string{windowUsage("turn_1"), windowStarted("background"), countedUsage("background", `{"inputTokens":220000}`, "", 57), message}
+		var message string = windowMessage("background")
+		var lines []string = []string{windowUsage("turn_1"), windowMessage("turn_1"), windowStarted("background"), countedUsage("background", `{"inputTokens":220000}`, "", 57), message}
 		var total int = 63
 		var background int = 12
 		if order == "repeat" {
@@ -1195,7 +1212,10 @@ func TestWindowInterleavedTotals(test *testing.T) {
 			lines = append(lines, countedUsage("background", `{"inputTokens":220000}`, "", 69), message, windowCompleted("background"))
 			background = 18
 		}
-		askWithNotices(test, session, fake, nil, append(lines, windowCompleted("turn_1")), total-12)
+		var asked agent.Turn = askWithNotices(test, session, fake, nil, append(lines, windowMessage("turn_1"), windowCompleted("turn_1")), total-12)
+		if len(asked.Steps) != 2 || asked.Steps[0].ThinkingTokens != 45 || asked.Steps[1].ThinkingTokens != total-12 {
+			test.Errorf("%s asked steps %+v", order, asked.Steps)
+		}
 		var turn agent.Turn
 		select {
 		case turn = <-callback:
@@ -1214,30 +1234,41 @@ func TestWindowInterleavedTotals(test *testing.T) {
 func TestWindowPendingReplacement(test *testing.T) {
 	var order string
 	for _, order = range []string{"missing", "started", "bound", "pending", "equal"} {
-		var fake *fakeAppServer = newFakeAppServer(test)
-		var session *CodexSession = startOn(test, fake, resumeRequest(test))
-		var before []string = []string{windowUsage("turn_1")}
-		var after []string
-		var total int = 57
-		var replacement []string = []string{countedUsage("unknown", "{}", "", 50), countedUsage("", `{"inputTokens":420000}`, `,"modelContextWindow":null`, 57)}
-		switch order {
-		case "missing":
-			before = append(before, `{"method":"thread/tokenUsage/updated","params":{"threadId":"`+recordedThread+`","turnId":"turn_1","tokenUsage":{"last":{"inputTokens":420000}}}}`)
-			total = 45
-		case "started":
-			before = append(append(before, windowStarted("turn_1")), replacement...)
-		case "equal":
-			replacement[0] = countedUsage("unknown", "{}", "", 57)
-			after = replacement
-		case "bound":
-			after = replacement
-		case "pending":
-			before = append(before, replacement...)
+		var switched bool
+		for _, switched = range []bool{false, true} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			var session *CodexSession = startOn(test, fake, resumeRequest(test))
+			if switched {
+				var err error
+				_, err = session.SwitchModel(test.Context(), "other")
+				if err != nil {
+					test.Fatal(err)
+				}
+			}
+			var before []string = []string{windowUsage("turn_1")}
+			var after []string
+			var total int = 57
+			var replacement []string = []string{countedUsage("unknown", "{}", "", 50), countedUsage("", `{"inputTokens":420000}`, `,"modelContextWindow":null`, 57)}
+			switch order {
+			case "missing":
+				before = append(before, `{"method":"thread/tokenUsage/updated","params":{"threadId":"`+recordedThread+`","turnId":"turn_1","tokenUsage":{"last":{"inputTokens":420000}}}}`)
+				total = 45
+			case "started":
+				before = append(append(before, windowStarted("turn_1")), replacement...)
+			case "equal":
+				replacement[0] = countedUsage("unknown", "{}", "", 57)
+				after = replacement
+			case "bound":
+				after = replacement
+			case "pending":
+				before = append(before, replacement...)
+			}
+			checkWindowSteps(test, askWithNotices(test, session, fake, before, append(after, windowMessage("turn_1"), windowCompleted("turn_1")), total), total)
+			checkMeasuredFill(test, session, 420000, true)
+			askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 63), windowCompleted("turn_2")}, 63-total)
 		}
-		askWithNotices(test, session, fake, before, append(after, windowCompleted("turn_1")), total)
-		checkMeasuredFill(test, session, 420000, true)
-		askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 63), windowCompleted("turn_2")}, 63-total)
 	}
+
 }
 
 // TestWindowDelayedUnnamed keeps an active replacement across a delayed reply.
@@ -1270,5 +1301,75 @@ func TestWindowDelayedUnnamed(test *testing.T) {
 		}
 		checkWindow(test, session, capacity)
 		askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 63), windowCompleted("turn_2")}, 6)
+	}
+}
+
+func windowMessage(identifier string) string {
+	return fmt.Sprintf(`{"method":"item/completed","params":{"threadId":"%s","turnId":"%s","item":{"type":"agentMessage","id":"message","text":"%s"}}}`, recordedThread, identifier, identifier)
+}
+
+func checkWindowSteps(test *testing.T, turn agent.Turn, thinking int) {
+	test.Helper()
+	if turn.ThinkingTokens != thinking || len(turn.Steps) != 1 || turn.Steps[0].ThinkingTokens != thinking {
+		test.Errorf("got %+v, want %d for turn and step", turn, thinking)
+	}
+}
+
+// TestWindowOverlappingBaseline preserves the earlier share outside a delivered callback.
+func TestWindowOverlappingBaseline(test *testing.T) {
+	var pending, increment bool
+	for _, pending = range []bool{false, true} {
+		for _, increment = range []bool{false, true} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			var request agent.SessionRequest = resumeRequest(test)
+			var callbacks chan agent.Turn = make(chan agent.Turn, 2)
+			request.OnUnaskedTurn = func(origin string, turn agent.Turn) { callbacks <- turn }
+			var session *CodexSession = startOn(test, fake, request)
+			var before []string = []string{windowStarted("turn_1")}
+			var after []string = []string{windowUsage("turn_1")}
+			var asked int
+			var delivered int = 57
+			if pending {
+				before = []string{countedUsage("turn_1", "{}", "", 30), windowStarted("middle"), windowUsage("middle")}
+				after = nil
+				asked = 30
+				delivered = 12
+			}
+			fake.mutex.Lock()
+			fake.beforeTurnAnswer = append(before, windowStarted("last"), countedUsage("last", `{"inputTokens":220000}`, "", 57), windowMessage("last"), windowCompleted("last"))
+			var total int = 57
+			if increment {
+				total = 63
+				asked += 6
+				after = append(after, countedUsage("turn_1", "{}", "", total))
+			}
+			if pending {
+				after = append(after, windowMessage("middle"), windowCompleted("middle"))
+			}
+			fake.turnLines = append(after, windowMessage("turn_1"), windowCompleted("turn_1"))
+			fake.mutex.Unlock()
+			var turn agent.Turn
+			var err error
+			turn, err = session.Ask("chat", "overlap", nil)
+			if err != nil {
+				test.Fatal(err)
+			}
+			checkWindowSteps(test, turn, asked)
+			checkMeasuredFill(test, session, 220000, true)
+			var expected []int = []int{delivered}
+			if pending {
+				expected = append(expected, 15)
+			}
+			var thinking int
+			for _, thinking = range expected {
+				select {
+				case turn = <-callbacks:
+					checkWindowSteps(test, turn, thinking)
+				default:
+					test.Fatal("missing callback")
+				}
+			}
+			askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 69), windowCompleted("turn_2")}, 69-total)
+		}
 	}
 }
