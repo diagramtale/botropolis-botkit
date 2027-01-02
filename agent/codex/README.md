@@ -174,10 +174,15 @@ that the later requested turn restores capacity on the reply alone,
 with a start notice on either side of the reply, or with repeated usage.
 Both tests also split the two starts across the reply and check reasoning
 in the callback and the following turn.
-An unnamed update
-can replace the pending fill while preserving the named turn's reasoning
+The first observation stays with the session across Ask return. A
+background start can confirm an earlier sample even after the reply
+and completion, without changing its order (`TestWindowLifetime`).
+An unnamed update can replace the pending fill while preserving the named turn's reasoning
 and order (`TestWindowUnnamedPending`). `TestWindowUnnamedOrder` checks
 that an unnamed report retains positive capacity outside a model switch.
+`TestWindowDelayedUnnamed` and `TestWindowPendingReplacement` check
+that unrelated IDs cannot hide a thread update and a replacement without
+a reasoning total preserves the previous sample.
 A superseded running turn can still receive its own reasoning without
 replacing the newer context measurement (`TestWindowLateReasoning`).
 The thread's cumulative reasoning total supplies the baseline for each
@@ -193,7 +198,11 @@ If the background total is 57 and an earlier 45 is confirmed, the estimate
 is 12. If the 45 is still unconfirmed, the estimate is 57. Later binding
 cannot revise the callback or charge the same tokens again. See
 `TestWindowImmediateCallback`, `TestWindowCallbackBaseline` and
-`TestWindowCallbackFailure`.
+`TestWindowCallbackFailure`. The same rule applies when Ask returns
+before the background start. For overlapping confirmed turns, a report
+of 45 on A, 57 on B and 63 on A gives A 51 and B 12. B reaching 69
+then raises its estimate to 18. `TestWindowInterleavedTotals` checks
+the step estimates, repeated totals and the following Ask.
 
 A model change clears both `ContextTokens` and `ContextWindow`. Selecting
 the same model preserves both. An old turn can finish reporting reasoning
