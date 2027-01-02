@@ -82,7 +82,6 @@ type runningTurn struct {
 	previousModel bool
 	pendingUsage  map[string]*earlyReport
 	pendingWindow *usageNotice
-	completed     []*runningTurn
 	identifier    string
 	origin        string
 	turn          agent.Turn
@@ -516,10 +515,7 @@ func (session *CodexSession) Ask(origin string, question string, progress agent.
 		if session.asked != nil && session.asked.ended == asked.ended {
 			session.asked = nil
 		}
-		var completed []*runningTurn = asked.completed
-		asked.completed = nil
 		session.mutex.Unlock()
-		session.deliverCompleted(completed)
 	}
 	defer forget()
 	// unbound is why turn/start's result named no turn; it is written on
@@ -591,10 +587,7 @@ func (session *CodexSession) turnAnswered(asked *runningTurn, result json.RawMes
 		session.recordWindow(asked.pendingWindow)
 	}
 	asked.pendingWindow = nil
-	var completed []*runningTurn = asked.completed
-	asked.completed = nil
 	session.mutex.Unlock()
-	session.deliverCompleted(completed)
 	if told != nil {
 		told(false)
 	}
@@ -950,16 +943,13 @@ func (session *CodexSession) turnCompleted(parameters json.RawMessage) {
 		delete(session.others, running.identifier)
 	}
 	var unasked func(origin string, turn agent.Turn) = session.onUnaskedTurn
-	// Only the reply can distinguish an earlier asked sample from an
-	// unrelated ID. Keep the completion until that baseline is known.
-	if !askedTurn && unasked != nil && session.asked != nil && session.asked.identifier == "" {
+	// The callback spends only the delta known at completion. Do not
+	// charge that same range again if an earlier sample binds later.
+	if !askedTurn && unasked != nil && session.asked != nil && turn.ThinkingTokens > 0 {
 		var pending *earlyReport
 		for _, pending = range session.asked.pendingUsage {
-			if pending.order < running.order && turn.ThinkingTokens > 0 && pending.usage.TokenUsage.Total.ReasoningOutputTokens > running.startReasoning {
-				running.turn = turn
-				session.asked.completed = append(session.asked.completed, running)
-				unasked = nil
-				break
+			if pending.order < running.order {
+				pending.baseline = max(pending.baseline, running.startReasoning+turn.ThinkingTokens)
 			}
 		}
 	}
@@ -974,14 +964,6 @@ func (session *CodexSession) turnCompleted(parameters json.RawMessage) {
 	}
 	if unasked != nil {
 		unasked(running.origin, turn)
-	}
-}
-
-// deliverCompleted flushes ambiguous callbacks after binding or a failed Ask.
-func (session *CodexSession) deliverCompleted(completed []*runningTurn) {
-	var running *runningTurn
-	for _, running = range completed {
-		session.onUnaskedTurn(running.origin, running.turn)
 	}
 }
 
@@ -1072,10 +1054,6 @@ func (session *CodexSession) recordReasoning(order uint64, running *runningTurn,
 	}
 	if session.asked != nil {
 		session.asked.advanceBaseline(order, total)
-		var completed *runningTurn
-		for _, completed = range session.asked.completed {
-			completed.advanceBaseline(order, total)
-		}
 		var later *earlyReport
 		for _, later = range session.asked.pendingUsage {
 			if later.order > order {

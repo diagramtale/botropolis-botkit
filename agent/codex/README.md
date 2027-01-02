@@ -187,11 +187,12 @@ background callback and subsequent turns, including a prior total
 reported after a model switch. `TestWindowLateBaseline` covers a prior
 total received after the next turn starts or binds.
 
-If an earlier sample could change a completed background turn's reasoning,
-Codex waits for the outstanding start reply or its failure before delivering
-`OnUnaskedTurn`. This lets the adapter exclude unrelated IDs and apply the
-same baseline to the turn and its steps. `OnTurnByItself` still signals
-completion immediately. See `TestWindowCallbackBaseline` and
+`OnUnaskedTurn` runs at completion, even while the start reply is pending.
+The turn and its steps use only confirmed totals available at that time.
+If the background total is 57 and an earlier 45 is confirmed, the estimate
+is 12. If the 45 is still unconfirmed, the estimate is 57. Later binding
+cannot revise the callback or charge the same tokens again. See
+`TestWindowImmediateCallback`, `TestWindowCallbackBaseline` and
 `TestWindowCallbackFailure`.
 
 A model change clears both `ContextTokens` and `ContextWindow`. Selecting

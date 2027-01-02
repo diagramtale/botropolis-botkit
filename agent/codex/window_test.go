@@ -745,7 +745,13 @@ func checkWindowOrder(test *testing.T, order string, switched bool, field, count
 	var session *CodexSession
 	var snapshot <-chan agent.Status
 	var identifier string
-	fake, session, snapshot, identifier = startWindowOrder(test, order, switched, 12, !switched && counts != "{}")
+	var asked int = 45
+	switch order {
+	case "binding", "replay", "anonymous", "anonymous replay":
+		// The earlier sample is unconfirmed when the callback runs.
+		asked = 0
+	}
+	fake, session, snapshot, identifier = startWindowOrder(test, order, switched, 57-asked, !switched && counts != "{}")
 	var first string = countedUsage(identifier, `{"inputTokens":14147}`, `,"modelContextWindow":258400`, 45)
 	var second string = countedUsage("background", counts, field, 57)
 	var before []string = []string{first, windowStarted("background"), second}
@@ -774,7 +780,7 @@ func checkWindowOrder(test *testing.T, order string, switched bool, field, count
 		before = append(before, windowCompleted("background"))
 	}
 	after = append(after, windowCompleted(identifier))
-	askWithNotices(test, session, fake, before, after, 45)
+	askWithNotices(test, session, fake, before, after, asked)
 	var status agent.Status
 	var known bool
 	status, known = session.StatusWithContextTokens()
@@ -1023,7 +1029,7 @@ func TestWindowCallbackBaseline(test *testing.T) {
 		var total int = 57
 		switch scenario {
 		case "equal":
-			before = []string{first, windowStarted("background"), countedUsage("background", `{"inputTokens":220000}`, "", 45)}
+			before = []string{first, windowStarted("turn_1"), windowStarted("background"), countedUsage("background", `{"inputTokens":220000}`, "", 45)}
 			background = 0
 			total = 45
 		case "unconfirmed":
@@ -1031,7 +1037,7 @@ func TestWindowCallbackBaseline(test *testing.T) {
 			asked = 0
 			background = 57
 		case "confirmed":
-			before = []string{first, unrelated, windowStarted("background"), second}
+			before = []string{first, windowStarted("turn_1"), unrelated, windowStarted("background"), second}
 		case "anonymous before":
 			before = []string{first, second, unnamed, windowStarted("turn_1"), windowStarted("background")}
 		case "anonymous between":
@@ -1077,5 +1083,46 @@ func TestWindowCallbackFailure(test *testing.T) {
 		}
 	default:
 		test.Fatal("missing callback after binding failure")
+	}
+}
+
+// TestWindowImmediateCallback uses identical input until the start reply.
+func TestWindowImmediateCallback(test *testing.T) {
+	var identifier string
+	for _, identifier = range []string{"turn_1", "turn_2"} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		if identifier == "turn_2" {
+			fake.turns = 1
+		}
+		fake.beforeTurnAnswer = []string{windowUsage("turn_1"), windowStarted("background"), countedUsage("background", `{"inputTokens":220000}`, "", 57),
+			`{"method":"item/completed","params":{"threadId":"` + recordedThread + `","turnId":"background","item":{"type":"agentMessage","id":"message","text":"done"}}}`, windowCompleted("background")}
+		fake.turnLines = []string{windowCompleted(identifier)}
+		var request agent.SessionRequest = resumeRequest(test)
+		var session *CodexSession
+		var ready chan struct{} = make(chan struct{})
+		var calls int
+		request.OnUnaskedTurn = func(origin string, turn agent.Turn) {
+			<-ready
+			session.mutex.Lock()
+			defer session.mutex.Unlock()
+			calls++
+			if session.asked == nil || session.asked.identifier != "" {
+				test.Error("callback waited for binding")
+			}
+			if turn.ThinkingTokens != 57 || len(turn.Steps) != 1 || turn.Steps[0].ThinkingTokens != 57 {
+				test.Errorf("inconsistent callback %+v", turn)
+			}
+		}
+		session = startOn(test, fake, request)
+		close(ready)
+		var turn agent.Turn
+		var err error
+		turn, err = session.Ask("chat", "first", nil)
+		if err != nil || calls != 1 || turn.ThinkingTokens != 0 {
+			test.Fatalf("%s calls %d thinking %d, %v", identifier, calls, turn.ThinkingTokens, err)
+		}
+		checkMeasuredFill(test, session, 220000, true)
+		var next string = fmt.Sprintf("turn_%d", fake.turns+1)
+		askWithNotices(test, session, fake, nil, []string{countedUsage(next, "{}", "", 63), windowCompleted(next)}, 6)
 	}
 }
