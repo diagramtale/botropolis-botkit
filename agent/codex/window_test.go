@@ -505,3 +505,55 @@ func TestWindowSwitchFill(test *testing.T) {
 		}
 	}
 }
+
+func checkMeasuredFill(test *testing.T, session *CodexSession, count int, known bool) {
+	test.Helper()
+	var status agent.Status
+	var measured bool
+	status, measured = session.StatusWithContextTokens()
+	if measured != known || status.ContextTokens != count || status.ContextWindow != 0 || status != session.Status() {
+		test.Fatalf("wanted %d known=%v, got %+v known=%v", count, known, status, measured)
+	}
+}
+
+// TestWindowMeasuredZero separates missing usage from absolute counts without capacity.
+func TestWindowMeasuredZero(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var session *CodexSession = startOn(test, fake, resumeRequest(test))
+	checkMeasuredFill(test, session, 0, false)
+	var high []byte = []byte(`{"threadId":"` + recordedThread + `","tokenUsage":{"last":{"inputTokens":420000}}}`)
+	session.usageUpdated(high)
+	checkMeasuredFill(test, session, 420000, true)
+	var err error
+	_, err = session.SwitchModel(test.Context(), "other")
+	if err != nil {
+		test.Fatal(err)
+	}
+	checkMeasuredFill(test, session, 0, false)
+	fake.mutex.Lock()
+	fake.turnLines = []string{windowCompleted("turn_1")}
+	fake.mutex.Unlock()
+	_, err = session.Ask("chat", "no report", nil)
+	if err != nil {
+		test.Fatal(err)
+	}
+	checkMeasuredFill(test, session, 0, false)
+	var last string
+	for _, last = range []string{`null`, `{}`, `{"inputTokens":null}`, `{"outputTokens":-1}`} {
+		session.usageUpdated([]byte(`{"threadId":"` + recordedThread + `","tokenUsage":{"last":` + last + `}}`))
+		checkMeasuredFill(test, session, 0, false)
+	}
+	session.usageUpdated([]byte(`{"threadId":"` + recordedThread + `","turnId":"turn_1","tokenUsage":{"last":{"inputTokens":0,"outputTokens":0},"modelContextWindow":null}}`))
+	checkMeasuredFill(test, session, 0, true)
+	_, err = session.SwitchModel(test.Context(), "other")
+	if err != nil {
+		test.Fatal(err)
+	}
+	reportWindow(session, "foreign", "")
+	checkMeasuredFill(test, session, 0, true)
+	session.usageUpdated(high)
+	checkMeasuredFill(test, session, 420000, true)
+	_ = fake.output.Close()
+	<-session.link.done
+	checkMeasuredFill(test, session, 0, false)
+}

@@ -162,6 +162,12 @@ the same model preserves both. An old turn can finish reporting reasoning
 without restoring its fill. A fresh report for the new model supplies
 `ContextTokens` even when capacity is unknown. See `TestWindowSwitchFill`.
 
+Use `status, known := session.StatusWithContextTokens()` to read the count
+and its validity together. The boolean is true for a measured zero, even
+without capacity. It is false before measurement, after a model change or
+session loss, or when the report has neither input nor output counts.
+`TestWindowMeasuredZero` covers these distinctions.
+
 - `TestReviewOtherThread`, `TestReviewUsageMissing`, `TestReviewUsageNull`
   and `TestWindowNonpositive` cover thread identity and invalidation.
 - `TestWindowSwitchAndLoss`, `TestWindowExitBeforeEOF` and `TestWindowReplay`

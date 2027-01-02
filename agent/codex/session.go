@@ -38,6 +38,7 @@ type CodexSession struct {
 	// fitted to each model the session runs on; it never changes.
 	askedEffort string
 	status      agent.Status
+	fillKnown   bool
 	stopped     bool
 	stopOnce    sync.Once
 	// asked is the turn an Ask waits for, nil when none does.
@@ -639,6 +640,7 @@ func (session *CodexSession) SwitchModel(callContext context.Context, model stri
 	defer session.mutex.Unlock()
 	if session.status.Model != model {
 		session.status.ContextTokens = 0
+		session.fillKnown = false
 		session.status.ContextWindow = 0
 		if session.asked != nil {
 			session.asked.previousModel = true
@@ -678,20 +680,29 @@ func (session *CodexSession) Compact(callContext context.Context, instructions s
 
 // Status is the session's model and how full its context is.
 func (session *CodexSession) Status() agent.Status {
+	var status agent.Status
+	status, _ = session.StatusWithContextTokens()
+	return status
+}
+
+// StatusWithContextTokens reports status and whether its ContextTokens count
+// was measured for the active model. A measured zero is valid even when
+// ContextWindow is unknown.
+func (session *CodexSession) StatusWithContextTokens() (agent.Status, bool) {
 	session.mutex.Lock()
 	defer session.mutex.Unlock()
 	var status agent.Status = session.status
 	select {
 	case <-session.link.done:
-		status.ContextWindow = 0
 	case <-session.server.process.Exited():
-		status.ContextWindow = 0
 	default:
-		if session.stopped {
-			status.ContextWindow = 0
+		if !session.stopped {
+			return status, session.fillKnown
 		}
 	}
-	return status
+	status.ContextTokens = 0
+	status.ContextWindow = 0
+	return status, false
 }
 
 // Stop ends the app-server.
@@ -738,10 +749,25 @@ type usageNotice struct {
 
 // tokenBreakdown is one count of tokens.
 type tokenBreakdown struct {
-	InputTokens           int `json:"inputTokens"`
-	OutputTokens          int `json:"outputTokens"`
-	ReasoningOutputTokens int `json:"reasoningOutputTokens"`
-	TotalTokens           int `json:"totalTokens"`
+	InputTokens           *int `json:"inputTokens"`
+	OutputTokens          *int `json:"outputTokens"`
+	ReasoningOutputTokens int  `json:"reasoningOutputTokens"`
+	TotalTokens           int  `json:"totalTokens"`
+}
+
+// fill distinguishes absent counts from an explicit zero.
+func (tokens tokenBreakdown) fill() (int, bool) {
+	var count int
+	var part *int
+	for _, part = range []*int{tokens.InputTokens, tokens.OutputTokens} {
+		if part != nil {
+			if *part < 0 || count+*part < 0 {
+				return 0, false
+			}
+			count += *part
+		}
+	}
+	return count, tokens.InputTokens != nil || tokens.OutputTokens != nil
 }
 
 // notified folds one notification into the session.
@@ -917,7 +943,7 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 // applyUsage records a matching report with the session mutex held.
 func (session *CodexSession) applyUsage(notice *usageNotice) {
 	if !session.awaitingModel {
-		session.status.ContextTokens = notice.TokenUsage.Last.InputTokens + notice.TokenUsage.Last.OutputTokens
+		session.status.ContextTokens, session.fillKnown = notice.TokenUsage.Last.fill()
 		session.status.ContextWindow = 0
 		if notice.TokenUsage.ModelContextWindow != nil && *notice.TokenUsage.ModelContextWindow > 0 {
 			session.status.ContextWindow = *notice.TokenUsage.ModelContextWindow
