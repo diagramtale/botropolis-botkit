@@ -74,6 +74,7 @@ type CodexSession struct {
 // An unrelated ID must not advance the thread until its start is confirmed.
 type earlyReport struct {
 	requiresConfirmation bool
+	unnamedTotal         int
 	order                uint64
 	usage                *usageNotice
 }
@@ -838,6 +839,9 @@ func (session *CodexSession) observeTurn(running *runningTurn) {
 	if pending != nil {
 		running.order = pending.order
 		session.recordReasoning(running.order, running, pending.usage.TokenUsage.Total.ReasoningOutputTokens, false)
+		if running.order > session.latestOrder && pending.unnamedTotal > session.reasoningTotal {
+			session.recordReasoning(running.order, running, pending.unnamedTotal, true)
+		}
 	} else {
 		session.observation++
 		running.order = session.observation
@@ -974,11 +978,12 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 		var pending *earlyReport = session.pendingUsage[identifier]
 		if pending == nil {
 			session.observation++
-			pending = &earlyReport{order: session.observation, requiresConfirmation: session.awaitingModel}
+			pending = &earlyReport{order: session.observation}
 			session.pendingUsage[identifier] = pending
 		} else {
 			notice.TokenUsage.Total.ReasoningOutputTokens = max(pending.usage.TokenUsage.Total.ReasoningOutputTokens, notice.TokenUsage.Total.ReasoningOutputTokens)
 		}
+		pending.requiresConfirmation = session.awaitingModel
 		pending.usage = &notice
 		return
 	}
@@ -1002,39 +1007,30 @@ func (session *CodexSession) activeTurn(identifier string) *runningTurn {
 	return session.others[identifier]
 }
 
-// replacePendingWindows keeps an unnamed thread measurement newer than
-// any outstanding sample. Only a matching named total can identify a
-// pending owner. An unrelated ID cannot intercept the active turn's delta.
+// replacePendingWindows preserves first observation order but uses the
+// model state at replacement. Without a running owner the next confirmed
+// candidate can claim the unnamed increment alongside its named total.
 func (session *CodexSession) replacePendingWindows(notice *usageNotice) bool {
-	var first *earlyReport
-	var candidate *earlyReport
+	var active bool = session.activeTurn(session.latestTurn) != nil
 	var total int = notice.TokenUsage.Total.ReasoningOutputTokens
+	var candidate *earlyReport
 	var matched bool
 	for _, candidate = range session.pendingUsage {
 		if candidate.order <= session.latestOrder {
 			continue
 		}
-		if first == nil || candidate.order < first.order {
-			first = candidate
-		}
 		var replacement usageNotice = *notice
 		replacement.TokenUsage.Total = candidate.usage.TokenUsage.Total
 		candidate.usage = &replacement
-		if replacement.TokenUsage.Total.ReasoningOutputTokens == total {
+		candidate.requiresConfirmation = session.awaitingModel
+		if !active {
+			candidate.unnamedTotal = max(candidate.unnamedTotal, total)
+			notice.TokenUsage.Total.ReasoningOutputTokens = 0
+		} else if replacement.TokenUsage.Total.ReasoningOutputTokens == total {
 			matched = true
 		}
 	}
-	if first == nil {
-		return false
-	}
-	if session.latestTurn != "" {
-		return matched
-	}
-	if !matched {
-		first.usage.TokenUsage.Total.ReasoningOutputTokens = max(first.usage.TokenUsage.Total.ReasoningOutputTokens, total)
-	}
-	notice.TokenUsage.Total.ReasoningOutputTokens = 0
-	return false
+	return matched
 }
 
 // reasoningRange assigns the increment since the preceding cumulative

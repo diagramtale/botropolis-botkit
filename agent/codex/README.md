@@ -183,7 +183,12 @@ and order (`TestWindowUnnamedPending`). `TestWindowUnnamedOrder` checks
 that an unnamed report retains positive capacity outside a model switch.
 `TestWindowDelayedUnnamed` and `TestWindowPendingReplacement` check
 that unrelated IDs cannot hide a thread update and a replacement without
-a reasoning total preserves the previous sample.
+a reasoning total preserves the previous sample. A replacement keeps the
+turn’s original order. Its freshness depends on when the replacement
+arrived. `TestWindowFreshReplacement` checks reports before and after
+Ask returns, including measured zero and missing capacity.
+`TestWindowUnnamedPrior` checks that a completed turn cannot consume
+a pending turn’s unnamed increment.
 A superseded running turn can still receive its own reasoning without
 replacing the newer context measurement (`TestWindowLateReasoning`).
 The thread's cumulative reasoning total supplies the baseline for each
@@ -209,6 +214,10 @@ increment from 45 to 57 leaves the first 45 available to earlier turns.
 If the callback instead delivered all 57, a late 45 adds nothing and
 the next 63 adds six. `TestWindowImmediateCallback` checks delivery
 order with a second background turn before the reply.
+`TestWindowProvisional` checks that confirming an unnamed increment
+preserves steps taken before the report. `TestWindowOverlappingReplay`
+checks that a repeated total after Ask returns leaves the other turn’s
+steps and estimate intact.
 
 A model change clears both `ContextTokens` and `ContextWindow`. Selecting
 the same model preserves both. An old turn can finish reporting reasoning
