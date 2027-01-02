@@ -160,12 +160,15 @@ a newer turn's measurement. Named reasoning counts belong to their
 own turn even when another `Ask` is waiting for its start reply.
 `TestWindowDelayedReply` and `TestWindowReasoningIdentity` cover these
 orderings. `TestWindowLateUsage` protects missing and measured-zero
-counts from a superseded turn's late report. `TestWindowUnnamedSwitchFill`
+counts from a superseded turn's late report while checking that
+the turn still receives its reasoning. `TestWindowUnnamedSwitchFill`
 checks that an unnamed count received during a switch is published only
 if the reply confirms the turn and no newer turn has started.
 
 A report that arrives before both start messages keeps its original
-place in the sequence when confirmed (`TestWindowObservationOrder`).
+place in the sequence when confirmed. `TestWindowObservationOrder`
+compares the background callback's count, validity and capacity with
+the snapshot after binding.
 A superseded running turn can still receive its own reasoning without
 replacing the newer context measurement (`TestWindowLateReasoning`).
 The thread's cumulative reasoning total supplies the baseline for each

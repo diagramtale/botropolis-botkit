@@ -661,9 +661,10 @@ func TestWindowLateUsage(test *testing.T) {
 		fake.turnLines = []string{windowUsage("turn_1"), windowCompleted("turn_1")}
 		var session *CodexSession = startOn(test, fake, resumeRequest(test))
 		var err error
-		_, err = session.Ask("chat", "late", nil)
-		if err != nil {
-			test.Fatal(err)
+		var turn agent.Turn
+		turn, err = session.Ask("chat", "late", nil)
+		if err != nil || turn.ThinkingTokens != 45 {
+			test.Fatalf("late thinking %d, %v", turn.ThinkingTokens, err)
 		}
 		checkMeasuredFill(test, session, 0, counts != "{}")
 	}
@@ -725,12 +726,30 @@ func TestWindowObservationOrder(test *testing.T) {
 			for _, counts = range []string{`{}`, `{"inputTokens":0}`, `{"inputTokens":220000}`} {
 				var fake *fakeAppServer = newFakeAppServer(test)
 				var session *CodexSession
+				var request agent.SessionRequest = resumeRequest(test)
+				var ready chan struct{} = make(chan struct{})
+				var snapshot chan agent.Status = make(chan agent.Status, 1)
+				request.OnUnaskedTurn = func(origin string, turn agent.Turn) {
+					<-ready
+					var current agent.Status
+					var measured bool
+					current, measured = session.StatusWithContextTokens()
+					if measured != (!switched && counts != "{}") {
+						test.Errorf("before reply: switched %v counts %s known %v", switched, counts, measured)
+					}
+					snapshot <- current
+				}
+				session = startOn(test, fake, request)
+				close(ready)
 				var identifier string = "turn_1"
 				if switched {
-					session = switchedSession(test, fake)
+					askWithNotices(test, session, fake, nil, nil, 0)
 					identifier = "turn_2"
-				} else {
-					session = startOn(test, fake, resumeRequest(test))
+					var err error
+					_, err = session.SwitchModel(test.Context(), "other")
+					if err != nil {
+						test.Fatal(err)
+					}
 				}
 				var before []string = []string{countedUsage(identifier, `{"inputTokens":14147}`, `,"modelContextWindow":258400`, 45), windowStarted("background"), countedUsage("background", counts, field, 57), windowCompleted("background")}
 				var after []string = []string{windowCompleted(identifier)}
@@ -748,6 +767,15 @@ func TestWindowObservationOrder(test *testing.T) {
 				if !switched && counts == `{"inputTokens":220000}` {
 					expected.ContextTokens = 220000
 				}
+				var prior agent.Status
+				select {
+				case prior = <-snapshot:
+					if prior != status {
+						test.Fatalf("binding changed %+v to %+v", prior, status)
+					}
+				default:
+					test.Fatal("missing background callback")
+				}
 				if status != expected || known != (!switched && counts != "{}") {
 					test.Fatalf("switched %v counts %s field %s got %+v known %v", switched, counts, field, status, known)
 				}
@@ -758,15 +786,11 @@ func TestWindowObservationOrder(test *testing.T) {
 
 // TestWindowLateReasoning credits a running turn without restoring stale usage.
 func TestWindowLateReasoning(test *testing.T) {
-	var early bool
-	for _, early = range []bool{true, false} {
+	var split int
+	for _, split = range []int{0, 1, 2, 5, 6} {
 		var fake *fakeAppServer = newFakeAppServer(test)
 		var session *CodexSession = startOn(test, fake, resumeRequest(test))
 		var lines []string = []string{windowStarted("turn_1"), countedUsage("turn_1", "{}", "", 20), windowStarted("background"), countedUsage("background", `{"inputTokens":220000}`, "", 57), windowCompleted("background"), windowUsage("turn_1"), windowCompleted("turn_1")}
-		var split int
-		if early {
-			split = len(lines) - 1
-		}
 		askWithNotices(test, session, fake, lines[:split], lines[split:], 45)
 		checkMeasuredFill(test, session, 220000, true)
 		askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 63), windowCompleted("turn_2")}, 6)
