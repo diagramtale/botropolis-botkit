@@ -25,6 +25,7 @@ const clientName string = "botkit"
 // CodexSession is one `codex app-server` and the thread it holds.
 type CodexSession struct {
 	server launchedServer
+	folder string
 	link   *connection
 
 	// mutex guards everything below it.
@@ -59,9 +60,10 @@ type CodexSession struct {
 
 // runningTurn is one turn as its items come.
 type runningTurn struct {
-	identifier string
-	origin     string
-	turn       agent.Turn
+	previousModel bool
+	identifier    string
+	origin        string
+	turn          agent.Turn
 	// finalText is the last agent message said, the turn's answer.
 	finalText string
 	// startReasoning is the thread's reasoning tokens as the turn began.
@@ -74,6 +76,7 @@ type runningTurn struct {
 func newSession(request agent.SessionRequest, server launchedServer) *CodexSession {
 	var session *CodexSession = &CodexSession{
 		server:           server,
+		folder:           request.WorkingFolder,
 		requireSupported: request.CodexRequireSupportedEffort,
 		exactResume:      request.CodexResumeThreadIdentifier != nil,
 		askedEffort:      request.Effort,
@@ -615,6 +618,16 @@ func (session *CodexSession) SwitchModel(callContext context.Context, model stri
 	}
 	session.mutex.Lock()
 	defer session.mutex.Unlock()
+	if session.status.Model != model {
+		session.status.ContextWindow = 0
+		if session.asked != nil {
+			session.asked.previousModel = true
+		}
+		var other *runningTurn
+		for _, other = range session.others {
+			other.previousModel = true
+		}
+	}
 	session.selection = selection
 	session.status.Model = model
 	return model, nil
@@ -646,7 +659,18 @@ func (session *CodexSession) Compact(callContext context.Context, instructions s
 func (session *CodexSession) Status() agent.Status {
 	session.mutex.Lock()
 	defer session.mutex.Unlock()
-	return session.status
+	var status agent.Status = session.status
+	select {
+	case <-session.link.done:
+		status.ContextWindow = 0
+	case <-session.server.process.Exited():
+		status.ContextWindow = 0
+	default:
+		if session.stopped {
+			status.ContextWindow = 0
+		}
+	}
+	return status
 }
 
 // Stop ends the app-server.
@@ -682,6 +706,7 @@ type turnNotice struct {
 
 // usageNotice is thread/tokenUsage/updated's payload.
 type usageNotice struct {
+	TurnIdentifier   string `json:"turnId"`
 	ThreadIdentifier string `json:"threadId"`
 	TokenUsage       struct {
 		Last               tokenBreakdown `json:"last"`
@@ -729,6 +754,10 @@ func (session *CodexSession) turnFor(identifier string) (*runningTurn, bool) {
 		return other, false
 	}
 	other = &runningTurn{identifier: identifier, startReasoning: session.reasoningTotal}
+	// A turn can start before turn/start replies with its identifier.
+	if session.asked != nil && session.asked.identifier == "" {
+		other.previousModel = session.asked.previousModel
+	}
 	session.others[identifier] = other
 	return other, true
 }
@@ -834,9 +863,24 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 	}
 	session.mutex.Lock()
 	defer session.mutex.Unlock()
+	if session.thread == "" || notice.ThreadIdentifier != session.thread {
+		return
+	}
+	// A named report belongs to a running turn. Never create a turn for a
+	// late report, as that would give it the current model.
+	var source *runningTurn = session.asked
+	if notice.TurnIdentifier != "" && (source == nil || source.identifier != notice.TurnIdentifier) {
+		source = session.others[notice.TurnIdentifier]
+		if source == nil {
+			return
+		}
+	}
 	session.status.ContextTokens = notice.TokenUsage.Last.InputTokens + notice.TokenUsage.Last.OutputTokens
-	if notice.TokenUsage.ModelContextWindow != nil {
-		session.status.ContextWindow = *notice.TokenUsage.ModelContextWindow
+	if source == nil || !source.previousModel {
+		session.status.ContextWindow = 0
+		if notice.TokenUsage.ModelContextWindow != nil && *notice.TokenUsage.ModelContextWindow > 0 {
+			session.status.ContextWindow = *notice.TokenUsage.ModelContextWindow
+		}
 	}
 	session.reasoningTotal = notice.TokenUsage.Total.ReasoningOutputTokens
 	var running *runningTurn = session.asked

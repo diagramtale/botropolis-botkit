@@ -1,0 +1,168 @@
+// Exercise Codex context measurements and configuration on isolated sessions.
+
+package codex
+
+import (
+	"os/exec"
+	"testing"
+
+	"github.com/diagramtale/botropolis-botkit/agent"
+)
+
+func reportWindow(session *CodexSession, thread, fields string) {
+	session.notified("thread/tokenUsage/updated", []byte(`{"threadId":"`+thread+`","tokenUsage":{"last":{"inputTokens":220000},"total":{"reasoningOutputTokens":45}`+fields+`}}`))
+}
+
+func checkWindow(test *testing.T, session *CodexSession, expected int) {
+	test.Helper()
+	if session.Status().ContextWindow != expected {
+		test.Fatalf("wanted window %d, got %+v", expected, session.Status())
+	}
+}
+
+// TestReviewOtherThread protects both unknown and measured active usage.
+func TestReviewOtherThread(test *testing.T) {
+	var session *CodexSession = startOn(test, newFakeAppServer(test), resumeRequest(test))
+	var known bool
+	for _, known = range []bool{false, true} {
+		if known {
+			session.usageUpdated([]byte(`{"threadId":"` + recordedThread + `","tokenUsage":{"last":{"inputTokens":10},"modelContextWindow":400000}}`))
+			checkWindow(test, session, 400000)
+		}
+		var before agent.Status = session.Status()
+		var fields string
+		for _, fields = range []string{`,"modelContextWindow":258400`, "", `,"modelContextWindow":null`} {
+			reportWindow(session, "foreign", fields)
+			if session.Status() != before || session.reasoningTotal != 0 {
+				test.Fatalf("foreign usage changed %+v to %+v", before, session.Status())
+			}
+		}
+	}
+}
+
+func checkMissingWindow(test *testing.T, fields string) {
+	var session *CodexSession = startOn(test, newFakeAppServer(test), resumeRequest(test))
+	reportWindow(session, recordedThread, `,"modelContextWindow":258400`)
+	checkWindow(test, session, 258400)
+	reportWindow(session, recordedThread, fields)
+	checkWindow(test, session, 0)
+	if session.Status().ContextTokens != 220000 {
+		test.Fatal("lost active fill")
+	}
+}
+
+// TestReviewUsageMissing checks a report without capacity.
+func TestReviewUsageMissing(test *testing.T) { checkMissingWindow(test, "") }
+
+// TestReviewUsageNull checks an explicit null capacity.
+func TestReviewUsageNull(test *testing.T) { checkMissingWindow(test, `,"modelContextWindow":null`) }
+
+// TestWindowSwitchAndLoss rejects late measurements from the previous model.
+func TestWindowSwitchAndLoss(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var session *CodexSession = startOn(test, fake, resumeRequest(test))
+	var err error
+	_, err = session.Ask("chat", "hello", nil)
+	if err != nil {
+		test.Fatal(err)
+	}
+	checkWindow(test, session, 258400)
+	_, err = session.SwitchModel(test.Context(), "other")
+	if err != nil {
+		test.Fatal(err)
+	}
+	checkWindow(test, session, 0)
+	reportWindow(session, recordedThread, `,"modelContextWindow":null`)
+	checkWindow(test, session, 0)
+	var late []byte = []byte(`{"threadId":"` + recordedThread + `","turnId":"turn_1","tokenUsage":{"modelContextWindow":258400}}`)
+	session.usageUpdated(late)
+	checkWindow(test, session, 0)
+	fake.mutex.Lock()
+	fake.turnLines = []string{
+		`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + recordedThread + `","turnId":"turn_2","tokenUsage":{"modelContextWindow":400000}}}`,
+		`{"method":"turn/completed","params":{"threadId":"` + recordedThread + `","turn":{"id":"turn_2","status":"completed"}}}`,
+	}
+	fake.mutex.Unlock()
+	_, err = session.Ask("chat", "next", nil)
+	if err != nil {
+		test.Fatal(err)
+	}
+	session.usageUpdated(late)
+	checkWindow(test, session, 400000)
+	_ = fake.output.Close()
+	<-session.link.done
+	checkWindow(test, session, 0)
+}
+
+// TestWindowConfig simulates a launcher requesting different limits from
+// those the app-server returns for the working folder.
+func TestWindowConfig(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.configuration = map[string]any{"model_context_window": 600000, "model_auto_compact_token_limit": 120000}
+	var launcher launchServer = func(command *exec.Cmd) (launchedServer, error) {
+		command.Args = append(command.Args, "-c", "model_context_window=600000", "-c", "model_auto_compact_token_limit=540000")
+		return fake.launch(command)
+	}
+	var request agent.SessionRequest = resumeRequest(test)
+	var starter CodexStarter = CodexStarter{launch: launcher}
+	var started agent.Session
+	var err error
+	started, err = starter.Start(request)
+	if err != nil {
+		test.Fatal(err)
+	}
+	test.Cleanup(started.Stop)
+	var session *CodexSession = started.(*CodexSession)
+	var limits WindowConfig
+	limits, err = session.WindowConfig(test.Context())
+	var reads []map[string]any = fake.requests("config/read")
+	if err != nil || len(reads) != 1 || reads[0]["cwd"] != request.WorkingFolder || limits.ModelContextWindow == nil || *limits.ModelContextWindow != 600000 || limits.ModelAutoCompactTokenLimit == nil || *limits.ModelAutoCompactTokenLimit != 120000 {
+		test.Fatalf("config/read %v returned %+v, %v", reads, limits, err)
+	}
+	checkWindow(test, session, 0)
+	reportWindow(session, recordedThread, `,"modelContextWindow":400000`)
+	_, err = session.WindowConfig(test.Context())
+	if err != nil || len(fake.requests("config/read")) != 2 {
+		test.Fatalf("second read: %v", err)
+	}
+	checkWindow(test, session, 400000)
+	session.Stop()
+	checkWindow(test, session, 0)
+}
+
+// TestWindowConfigUnknown distinguishes missing settings from a reported zero.
+func TestWindowConfigUnknown(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.configuration = map[string]any{"model_context_window": nil, "model_auto_compact_token_limit": 0}
+	var limits WindowConfig
+	var err error
+	limits, err = startOn(test, fake, resumeRequest(test)).WindowConfig(test.Context())
+	if err != nil || limits.ModelContextWindow != nil || limits.ModelAutoCompactTokenLimit == nil || *limits.ModelAutoCompactTokenLimit != 0 {
+		test.Fatalf("null window: %+v %v", limits, err)
+	}
+	fake = newFakeAppServer(test)
+	fake.configuration = map[string]any{"model_context_window": 600000}
+	limits, err = startOn(test, fake, resumeRequest(test)).WindowConfig(test.Context())
+	if err != nil || limits.ModelContextWindow == nil || *limits.ModelContextWindow != 600000 || limits.ModelAutoCompactTokenLimit != nil {
+		test.Fatalf("missing limit: %+v %v", limits, err)
+	}
+}
+
+// TestWindowConfigFailure keeps failed reads separate from measured capacity.
+func TestWindowConfigFailure(test *testing.T) {
+	var method string
+	for _, method = range []string{"", "config/read"} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		fake.failWriteMethod = method
+		fake.denyRead = method == ""
+		var session *CodexSession = startOn(test, fake, resumeRequest(test))
+		reportWindow(session, recordedThread, `,"modelContextWindow":400000`)
+		var limits WindowConfig
+		var err error
+		limits, err = session.WindowConfig(test.Context())
+		if err == nil || limits != (WindowConfig{}) {
+			test.Fatalf("failed read: %+v %v", limits, err)
+		}
+		checkWindow(test, session, 400000)
+	}
+}

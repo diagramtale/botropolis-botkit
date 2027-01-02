@@ -144,3 +144,19 @@ The adapter never grants a pending approval or retries a denial
 `StrictMCP` continues filtering servers. Account operations do not open
 threads. The `TestUnattended` tests exercise both RPCs, conflicting
 settings, lockdown, filtering and restricted effective policies.
+
+## Context window reporting
+
+Only the active thread supplies usage. A successful model change, session
+loss or a report with missing, null or nonpositive capacity leaves
+`Status().ContextWindow` at zero (unknown) until a fresh matching report.
+Reports from turns running before a switch cannot restore the old capacity.
+See `TestReviewOtherThread`, `TestReviewUsageMissing`, `TestReviewUsageNull`
+and `TestWindowSwitchAndLoss`.
+
+`CodexSession.WindowConfig(ctx)` reads the effective settings for the
+working folder from `config/read` on demand. `WindowConfig.ModelContextWindow`
+and `WindowConfig.ModelAutoCompactTokenLimit` are independent optional
+integers. Nil means unknown. A failed read returns an error. Launcher
+requests can differ from effective settings, and only usage reports
+measure usable capacity. See `TestWindowConfig`.
