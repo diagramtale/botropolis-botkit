@@ -669,13 +669,18 @@ func countedUsage(identifier, counts, capacity string, total int) string {
 
 func askWithNotices(test *testing.T, session *CodexSession, fake *fakeAppServer, before, after []string, thinking int) agent.Turn {
 	test.Helper()
+	return askWithProgress(test, session, fake, before, after, thinking, nil)
+}
+
+func askWithProgress(test *testing.T, session *CodexSession, fake *fakeAppServer, before, after []string, thinking int, progress agent.ProgressReport) agent.Turn {
+	test.Helper()
 	fake.mutex.Lock()
 	fake.beforeTurnAnswer = before
 	fake.turnLines = after
 	fake.mutex.Unlock()
 	var turn agent.Turn
 	var err error
-	turn, err = session.Ask("chat", "ordered", nil)
+	turn, err = session.Ask("chat", "ordered", progress)
 	if err != nil || turn.ThinkingTokens != thinking {
 		test.Errorf("thinking %d, want %d, %v", turn.ThinkingTokens, thinking, err)
 	}
@@ -1700,4 +1705,76 @@ func TestWindowSettledSamples(test *testing.T) {
 	}
 	checkMeasuredFill(test, session, 220000, true)
 	askWithNotices(test, session, fake, nil, []string{countedUsage("turn_9", "{}", "", 30), windowCompleted("turn_9")}, 6)
+}
+
+// TestWindowConfirmedGap preserves named increases on either side of unnamed usage.
+func TestWindowConfirmedGap(test *testing.T) {
+	var order string
+	for _, order = range []string{"confirmed", "callback first", "interposed", "named first"} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var session *CodexSession
+		var callbacks <-chan agent.Turn
+		session, callbacks = windowCallbacks(test, fake)
+		var usage func(string, int) string = func(owner string, total int) string { return countedUsage(owner, `{"inputTokens":220000}`, "", total) }
+		var start string = windowStarted("background")
+		var before []string = []string{windowUsage("turn_1"), usage("", 57), usage("turn_1", 57), start, usage("background", 63)}
+		var finish []string = []string{windowMessage("background"), windowCompleted("background")}
+		var asked int = 57
+		switch order {
+		case "callback first":
+			before = append(before, finish...)
+			finish = nil
+		case "interposed":
+			before = []string{windowUsage("turn_1"), usage("", 50), usage("turn_1", 50), usage("background", 57), usage("turn_1", 63), start}
+			asked = 56
+		case "named first":
+			before = []string{windowUsage("turn_1"), usage("background", 57), usage("", 63), windowStarted("turn_1"), start}
+			asked = 51
+		}
+		var turn agent.Turn
+		var progress int
+		turn = askWithProgress(test, session, fake, before, append(finish, windowMessage("turn_1"), windowCompleted("turn_1")), asked, func(update agent.Turn) { progress = update.ThinkingTokens })
+		checkWindowSteps(test, turn, asked)
+		if progress != asked {
+			test.Errorf("%s progress %d, want %d", order, progress, asked)
+		}
+		select {
+		case turn = <-callbacks:
+			checkWindowSteps(test, turn, 63-asked)
+		default:
+			test.Fatal("missing background callback")
+		}
+		checkMeasuredFill(test, session, 220000, true)
+		askWithNotices(test, session, fake, nil, []string{usage("turn_2", 69), windowCompleted("turn_2")}, 6)
+	}
+}
+
+// TestWindowIdleHistory keeps the pending share across later settled turns.
+func TestWindowIdleHistory(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	var session *CodexSession
+	var callbacks <-chan agent.Turn
+	session, callbacks = windowCallbacks(test, fake)
+	askWithNotices(test, session, fake, nil, []string{countedUsage("turn_1", "{}", "", 20), windowCompleted("turn_1")}, 20)
+	fake.send(countedUsage("background", "{}", "", 30))
+	var total int = 57
+	var index int
+	for index = 2; index <= 130; index++ {
+		var name string = fmt.Sprintf("turn_%d", index)
+		fake.send(countedUsage("", "{}", "", total))
+		askWithNotices(test, session, fake, nil, []string{countedUsage(name, `{"inputTokens":220000}`, "", total+6), windowCompleted(name)}, 6)
+		total += 7
+	}
+	fake.send(windowStarted("background"))
+	fake.send(windowMessage("background"))
+	fake.send(windowCompleted("background"))
+	var turn agent.Turn
+	select {
+	case turn = <-callbacks:
+		checkWindowSteps(test, turn, 10)
+	case <-time.After(time.Second):
+		test.Fatal("missing callback")
+	}
+	checkMeasuredFill(test, session, 220000, true)
+	askWithNotices(test, session, fake, nil, []string{countedUsage("turn_131", "{}", "", total+5), windowCompleted("turn_131")}, 6)
 }

@@ -1082,22 +1082,26 @@ type reasoningRange struct {
 func (session *CodexSession) finishReasoning(running *runningTurn, delivered bool) {
 	var index int
 	// An undelivered estimate can only yield to an earlier live turn.
-	var earliest uint64 = session.observation + 1
+	var earliestLive uint64 = session.observation + 1
+	var earliestPending uint64 = earliestLive
+	var highestPending int
 	var pending *earlyReport
 	for _, pending = range session.pendingUsage {
 		if len(pending.increments) > 0 {
-			earliest = min(earliest, pending.increments[0].order)
+			earliestPending = min(earliestPending, pending.increments[0].order)
+			highestPending = max(highestPending, pending.increments[len(pending.increments)-1].total)
 		}
 	}
 	var other *runningTurn
 	for _, other = range session.others {
 		if other.order != 0 {
-			earliest = min(earliest, other.order)
+			earliestLive = min(earliestLive, other.order)
 		}
 	}
 	if session.asked != nil && session.asked != running && session.asked.order != 0 {
-		earliest = min(earliest, session.asked.order)
+		earliestLive = min(earliestLive, session.asked.order)
 	}
+	var lower int
 	for index = range session.reasoning {
 		var sample *reasoningRange = &session.reasoning[index]
 		if sample.owner == running {
@@ -1106,7 +1110,11 @@ func (session *CodexSession) finishReasoning(running *runningTurn, delivered boo
 				sample.order = 0
 			}
 		}
-		if sample.owner == nil && sample.order <= earliest {
+		// An unresolved ID can only split ranges containing its samples.
+		// A stale ID must not keep the entire later thread history alive.
+		var claimable bool = sample.order > earliestPending && (sample.provisional || lower < highestPending)
+		lower = sample.total
+		if sample.owner == nil && sample.order <= earliestLive && !claimable {
 			sample.order = 0
 			sample.provisional = false
 		}
@@ -1156,7 +1164,12 @@ func (session *CodexSession) recordReasoning(order uint64, running *runningTurn,
 		var equal bool = prior.total == total
 		// Repeated totals add nothing. A pending named report can confirm
 		// an unnamed increment, but never change an emitted callback.
-		var confirms bool = equal && prior.provisional && (prior.owner != nil && !provisional || prior.owner == nil && order < prior.order)
+		var confirms bool = equal && prior.provisional && running != nil && (prior.owner != nil && !provisional || prior.owner == nil && running.order < prior.order)
+		if confirms && prior.owner == nil {
+			// Claim the increment at its report time. Backdating it to
+			// the start would swallow intervening named increases.
+			sample.order = prior.order
+		}
 		if confirms && prior.owner == running && running != nil {
 			prior.provisional = false
 			return

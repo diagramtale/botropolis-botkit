@@ -221,6 +221,11 @@ can still pass to its confirmed owner (`TestWindowNoReceiver`).
 Once settled, adjacent increments share one cumulative boundary.
 `TestWindowSettledSamples` checks that a delayed start cannot reclaim
 those tokens, even after interleaved reports and late updates.
+A named report can confirm an unnamed increase after a different turn
+takes over context reporting. The increase keeps its original position
+among other reports (`TestWindowConfirmedGap`). A delayed turn retains
+its own share while later settled increments merge into a single range
+(`TestWindowIdleHistory`).
 `TestWindowOverlappingBaseline` checks that a callback delivering the
 increment from 45 to 57 leaves the first 45 available to earlier turns.
 If the callback instead delivered all 57, a late 45 adds nothing and
