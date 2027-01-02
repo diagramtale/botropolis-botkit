@@ -214,10 +214,13 @@ then raises its estimate to 18. `TestWindowInterleavedTotals` checks
 the step estimates, repeated totals and the following Ask.
 `TestWindowPendingIncrements` checks the same split when the reports
 precede the starts or the reply. The first observation orders the turn
-for context reporting. Each later reasoning increase has its own place
-in the sequence. Once no earlier turn can claim them, adjacent settled
-increments share one cumulative boundary. `TestWindowLateBaseline`
-checks the next turn after a prior total arrives late.
+for context reporting. Reasoning increases follow report order, including
+the first increase. A named repeat leaves the first reporter’s steps
+intact (`TestWindowFirstRepeat`). An unnamed estimate without a callback
+can still pass to its confirmed owner (`TestWindowNoReceiver`).
+Once settled, adjacent increments share one cumulative boundary.
+`TestWindowSettledSamples` checks that a delayed start cannot reclaim
+those tokens, even after interleaved reports and late updates.
 `TestWindowOverlappingBaseline` checks that a callback delivering the
 increment from 45 to 57 leaves the first 45 available to earlier turns.
 If the callback instead delivered all 57, a late 45 adds nothing and
