@@ -682,7 +682,7 @@ func askWithNotices(test *testing.T, session *CodexSession, fake *fakeAppServer,
 // TestWindowObservationOrder keeps usage before its start behind newer turns.
 func TestWindowObservationOrder(test *testing.T) {
 	var order string
-	for _, order = range []string{"binding", "replay", "both early", "reverse starts", "between"} {
+	for _, order = range []string{"binding", "replay", "both early", "reverse starts", "between", "split"} {
 		checkWindowOrders(test, order)
 	}
 	for _, order = range []string{"anonymous", "anonymous replay"} {
@@ -767,7 +767,12 @@ func checkWindowOrder(test *testing.T, order string, switched bool, field, count
 	case "replay":
 		after = []string{windowStarted(identifier)}
 	}
-	before = append(before, windowCompleted("background"))
+	if order == "split" {
+		before = []string{first, second, windowStarted(identifier)}
+		after = []string{windowStarted("background"), windowCompleted("background")}
+	} else {
+		before = append(before, windowCompleted("background"))
+	}
 	after = append(after, windowCompleted(identifier))
 	askWithNotices(test, session, fake, before, after, 45)
 	var status agent.Status
@@ -882,13 +887,19 @@ func TestWindowPriorTotal(test *testing.T) {
 // TestWindowFreshSecond confirms the second early turn after a model change.
 func TestWindowFreshSecond(test *testing.T) {
 	var order string
-	for _, order = range []string{"both", "reverse", "reply only", "after", "repeat"} {
+	for _, order = range []string{"both", "reverse", "reply only", "after", "repeat", "split", "split null"} {
 		var fake *fakeAppServer
 		var session *CodexSession
 		var snapshot <-chan agent.Status
-		fake, session, snapshot, _ = startWindowOrder(test, order, true, 45, false)
+		fake, session, snapshot, _ = startWindowOrder(test, order, true, 45, order == "split" || order == "split null")
 		var fresh string = countedUsage("turn_2", `{"inputTokens":220000}`, `,"modelContextWindow":400000`, 57)
-		var before []string = []string{windowUsage("background"), fresh, windowStarted("background")}
+		var stale string = countedUsage("background", `{"inputTokens":14147}`, `,"modelContextWindow":258400`, 45)
+		var capacity int = 400000
+		if order == "split null" {
+			fresh = countedUsage("turn_2", `{"inputTokens":220000}`, `,"modelContextWindow":null`, 57)
+			capacity = 0
+		}
+		var before []string = []string{stale, fresh, windowStarted("background")}
 		var after []string
 		switch order {
 		case "both", "reverse":
@@ -901,13 +912,22 @@ func TestWindowFreshSecond(test *testing.T) {
 		case "repeat":
 			after = []string{windowStarted("turn_2"), fresh}
 		}
-		before = append(before, windowCompleted("background"))
+		var fill int
+		var window int
+		if order == "split" || order == "split null" {
+			before = []string{stale, fresh, windowStarted("turn_2")}
+			after = []string{windowStarted("background"), stale, windowCompleted("background")}
+			fill = 220000
+			window = capacity
+		} else {
+			before = append(before, windowCompleted("background"))
+		}
 		after = append(after, windowCompleted("turn_2"))
 		askWithNotices(test, session, fake, before, after, 12)
 		var prior agent.Status
 		select {
 		case prior = <-snapshot:
-			if prior.ContextTokens != 0 || prior.ContextWindow != 0 {
+			if prior.ContextTokens != fill || prior.ContextWindow != window {
 				test.Errorf("%s before binding %+v", order, prior)
 			}
 		default:
@@ -916,7 +936,7 @@ func TestWindowFreshSecond(test *testing.T) {
 		var status agent.Status
 		var known bool
 		status, known = session.StatusWithContextTokens()
-		if !known || status.ContextTokens != 220000 || status.ContextWindow != 400000 {
+		if !known || status.ContextTokens != 220000 || status.ContextWindow != capacity {
 			test.Errorf("%s got %+v known %v", order, status, known)
 		}
 		askWithNotices(test, session, fake, nil, []string{countedUsage("turn_3", "{}", "", 63), windowCompleted("turn_3")}, 6)
@@ -932,5 +952,130 @@ func TestWindowUnnamedPending(test *testing.T) {
 		askWithNotices(test, session, fake, []string{windowUsage("turn_2"), countedUsage("", `{"inputTokens":420000}`, `,"modelContextWindow":null`, total)}, []string{windowCompleted("turn_2")}, max(45, total))
 		checkMeasuredFill(test, session, 420000, true)
 		askWithNotices(test, session, fake, nil, []string{countedUsage("turn_3", "{}", "", 57), windowCompleted("turn_3")}, 57-max(45, total))
+	}
+}
+
+// TestWindowLateBaseline adjusts a started or bound turn for a late prior total.
+func TestWindowLateBaseline(test *testing.T) {
+	var switched bool
+	for _, switched = range []bool{false, true} {
+		var split int
+		for _, split = range []int{1, 2, 3} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			var session *CodexSession = startOn(test, fake, resumeRequest(test))
+			askWithNotices(test, session, fake, nil, []string{windowCompleted("turn_1")}, 0)
+			if switched {
+				var err error
+				_, err = session.SwitchModel(test.Context(), "other")
+				if err != nil {
+					test.Fatal(err)
+				}
+			}
+			var lines []string = []string{windowStarted("turn_2"), countedUsage("turn_2", "{}", "", 57), windowUsage("turn_1"), windowCompleted("turn_2")}
+			askWithNotices(test, session, fake, lines[:split], lines[split:], 12)
+			checkMeasuredFill(test, session, 0, false)
+			askWithNotices(test, session, fake, nil, []string{countedUsage("turn_3", "{}", "", 63), windowCompleted("turn_3")}, 6)
+		}
+	}
+}
+
+// TestWindowUnnamedOrder preserves positive capacity unless switching models.
+func TestWindowUnnamedOrder(test *testing.T) {
+	var switched bool
+	for _, switched = range []bool{false, true} {
+		var total int
+		for _, total = range []int{45, 57} {
+			var fake *fakeAppServer = newFakeAppServer(test)
+			var session *CodexSession = startOn(test, fake, resumeRequest(test))
+			var capacity int = 400000
+			if switched {
+				var err error
+				_, err = session.SwitchModel(test.Context(), "other")
+				if err != nil {
+					test.Fatal(err)
+				}
+				capacity = 0
+			}
+			var before []string = []string{countedUsage("turn_1", `{"inputTokens":14147}`, `,"modelContextWindow":258400`, 45), countedUsage("", `{"inputTokens":220000}`, `,"modelContextWindow":400000`, total), windowStarted("turn_1")}
+			askWithNotices(test, session, fake, before, []string{windowCompleted("turn_1")}, total)
+			checkWindow(test, session, capacity)
+			askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 63), windowCompleted("turn_2")}, 63-total)
+		}
+	}
+}
+
+// TestWindowCallbackBaseline excludes unconfirmed IDs from step and turn deltas.
+func TestWindowCallbackBaseline(test *testing.T) {
+	var scenario string
+	for _, scenario = range []string{"equal", "unconfirmed", "confirmed", "anonymous before", "anonymous between", "anonymous after"} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var request agent.SessionRequest = resumeRequest(test)
+		var callback chan agent.Turn = make(chan agent.Turn, 1)
+		request.OnUnaskedTurn = func(origin string, turn agent.Turn) { callback <- turn }
+		var session *CodexSession = startOn(test, fake, request)
+		var first string = windowUsage("turn_1")
+		var unrelated string = countedUsage("unknown", "{}", "", 50)
+		var second string = countedUsage("background", `{"inputTokens":220000}`, "", 57)
+		var unnamed string = countedUsage("", `{"inputTokens":220000}`, "", 57)
+		var before []string = []string{first, second, windowStarted("turn_1"), windowStarted("background")}
+		var asked int = 45
+		var background int = 12
+		var total int = 57
+		switch scenario {
+		case "equal":
+			before = []string{first, windowStarted("background"), countedUsage("background", `{"inputTokens":220000}`, "", 45)}
+			background = 0
+			total = 45
+		case "unconfirmed":
+			before = []string{unrelated, windowStarted("background"), second}
+			asked = 0
+			background = 57
+		case "confirmed":
+			before = []string{first, unrelated, windowStarted("background"), second}
+		case "anonymous before":
+			before = []string{first, second, unnamed, windowStarted("turn_1"), windowStarted("background")}
+		case "anonymous between":
+			before = []string{first, second, windowStarted("turn_1"), unnamed, windowStarted("background")}
+		case "anonymous after":
+			before = append(before, unnamed)
+		}
+		before = append(before, `{"method":"item/completed","params":{"threadId":"`+recordedThread+`","turnId":"background","item":{"type":"agentMessage","id":"message","text":"done"}}}`, windowCompleted("background"))
+		askWithNotices(test, session, fake, before, []string{windowCompleted("turn_1")}, asked)
+		var turn agent.Turn
+		select {
+		case turn = <-callback:
+			if turn.ThinkingTokens != background || len(turn.Steps) != 1 || turn.Steps[0].ThinkingTokens != background {
+				test.Errorf("%s got %+v want %d", scenario, turn, background)
+			}
+		default:
+			test.Fatalf("%s missing callback", scenario)
+		}
+		checkMeasuredFill(test, session, 220000, true)
+		askWithNotices(test, session, fake, nil, []string{countedUsage("turn_2", "{}", "", 63), windowCompleted("turn_2")}, 63-total)
+	}
+}
+
+// TestWindowCallbackFailure delivers the background turn if binding fails.
+func TestWindowCallbackFailure(test *testing.T) {
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.turnAnswer = map[string]any{}
+	fake.beforeTurnAnswer = []string{windowUsage("unknown"), windowStarted("background"), countedUsage("background", "{}", "", 57), windowCompleted("background")}
+	var request agent.SessionRequest = resumeRequest(test)
+	var callback chan int = make(chan int, 1)
+	request.OnUnaskedTurn = func(origin string, turn agent.Turn) { callback <- turn.ThinkingTokens }
+	var session *CodexSession = startOn(test, fake, request)
+	var err error
+	_, err = session.Ask("chat", "missing ID", nil)
+	if err == nil {
+		test.Fatal("expected binding failure")
+	}
+	var thinking int
+	select {
+	case thinking = <-callback:
+		if thinking != 57 {
+			test.Errorf("background got %d", thinking)
+		}
+	default:
+		test.Fatal("missing callback after binding failure")
 	}
 }

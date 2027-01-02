@@ -172,17 +172,27 @@ the snapshot after binding. It covers two early reports with either
 start order, replay and unnamed updates. `TestWindowFreshSecond` checks
 that the later requested turn restores capacity on the reply alone,
 with a start notice on either side of the reply, or with repeated usage.
-Both tests check reasoning in the callback and the following turn.
+Both tests also split the two starts across the reply and check reasoning
+in the callback and the following turn.
 An unnamed update
 can replace the pending fill while preserving the named turn's reasoning
-and order (`TestWindowUnnamedPending`).
+and order (`TestWindowUnnamedPending`). `TestWindowUnnamedOrder` checks
+that an unnamed report retains positive capacity outside a model switch.
 A superseded running turn can still receive its own reasoning without
 replacing the newer context measurement (`TestWindowLateReasoning`).
 The thread's cumulative reasoning total supplies the baseline for each
 new turn, including background turns while a switch is pending.
 `TestWindowReasoningBaseline` and `TestWindowPriorTotal` check the
 background callback and subsequent turns, including a prior total
-reported after a model switch.
+reported after a model switch. `TestWindowLateBaseline` covers a prior
+total received after the next turn starts or binds.
+
+If an earlier sample could change a completed background turn's reasoning,
+Codex waits for the outstanding start reply or its failure before delivering
+`OnUnaskedTurn`. This lets the adapter exclude unrelated IDs and apply the
+same baseline to the turn and its steps. `OnTurnByItself` still signals
+completion immediately. See `TestWindowCallbackBaseline` and
+`TestWindowCallbackFailure`.
 
 A model change clears both `ContextTokens` and `ContextWindow`. Selecting
 the same model preserves both. An old turn can finish reporting reasoning
