@@ -56,6 +56,10 @@ func checkMissingWindow(test *testing.T, fields string) {
 	if session.Status().ContextTokens != 220000 {
 		test.Fatal("lost active fill")
 	}
+	reportWindow(session, recordedThread, `,"modelContextWindow":258400`)
+	checkWindow(test, session, 258400)
+	reportWindow(session, recordedThread, fields)
+	checkWindow(test, session, 0)
 }
 
 // TestReviewUsageMissing checks a report without capacity.
@@ -262,5 +266,129 @@ func TestWindowSupersededTurn(test *testing.T) {
 	session.usageUpdated([]byte(`{"threadId":"` + recordedThread + `","turnId":"turn_1","tokenUsage":{"modelContextWindow":null}}`))
 	if session.Status() != before || before.ContextWindow != 258400 {
 		test.Fatalf("superseded report changed %+v to %+v", before, session.Status())
+	}
+}
+
+func windowStarted(identifier string) string {
+	return `{"method":"turn/started","params":{"threadId":"` + recordedThread + `","turn":{"id":"` + identifier + `"}}}`
+}
+
+func windowUsage(identifier string) string {
+	return `{"method":"thread/tokenUsage/updated","params":{"threadId":"` + recordedThread + `","turnId":"` + identifier + `","tokenUsage":{"last":{"inputTokens":220000},"total":{"reasoningOutputTokens":45},"modelContextWindow":400000}}}`
+}
+
+func windowCompleted(identifier string) string {
+	return `{"method":"turn/completed","params":{"threadId":"` + recordedThread + `","turn":{"id":"` + identifier + `","status":"completed"}}}`
+}
+
+func switchedSession(test *testing.T, fake *fakeAppServer) *CodexSession {
+	test.Helper()
+	var session *CodexSession = startOn(test, fake, resumeRequest(test))
+	var err error
+	_, err = session.Ask("chat", "first", nil)
+	if err != nil {
+		test.Fatal(err)
+	}
+	_, err = session.SwitchModel(test.Context(), "other")
+	if err != nil {
+		test.Fatal(err)
+	}
+	return session
+}
+
+// TestWindowReplay rejects a full replay, including the stale turn's start.
+func TestWindowReplay(test *testing.T) {
+	var expected int
+	for _, expected = range []int{0, 400000} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var session *CodexSession = switchedSession(test, fake)
+		fake.mutex.Lock()
+		fake.turnLines = []string{windowCompleted("turn_2")}
+		if expected != 0 {
+			fake.turnLines = []string{windowUsage("turn_2"), windowCompleted("turn_2")}
+		}
+		fake.mutex.Unlock()
+		var err error
+		_, err = session.Ask("chat", "next", nil)
+		if err != nil {
+			test.Fatal(err)
+		}
+		checkWindow(test, session, expected)
+		var before agent.Status = session.Status()
+		fake.mutex.Lock()
+		fake.current = "turn_1"
+		fake.turnLines = nil
+		fake.mutex.Unlock()
+		fake.playTurn()
+		_, err = session.WindowConfig(test.Context())
+		if err != nil || session.Status() != before {
+			test.Errorf("replay changed %+v to %+v, %v", before, session.Status(), err)
+		}
+	}
+}
+
+// TestWindowEarlyUsage accepts only the report confirmed by turn/start.
+func TestWindowEarlyUsage(test *testing.T) {
+	var identifier string
+	for _, identifier = range []string{"turn_2", "unrelated"} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var session *CodexSession = switchedSession(test, fake)
+		fake.mutex.Lock()
+		fake.beforeTurnAnswer = []string{windowStarted(identifier), windowUsage(identifier)}
+		fake.turnLines = []string{windowCompleted("turn_2")}
+		fake.mutex.Unlock()
+		var err error
+		_, err = session.Ask("chat", "next", nil)
+		if err != nil {
+			test.Fatal(err)
+		}
+		if identifier == "turn_2" {
+			checkWindow(test, session, 400000)
+			if session.Status().ContextTokens != 220000 {
+				test.Fatal("lost matching fill")
+			}
+		} else {
+			checkWindow(test, session, 0)
+		}
+	}
+}
+
+// TestWindowSwitchBeforeReply preserves the old turn's fill and reasoning.
+func TestWindowSwitchBeforeReply(test *testing.T) {
+	checkUnboundSwitch(test, true)
+	checkUnboundSwitch(test, false)
+}
+
+func checkUnboundSwitch(test *testing.T, early bool) {
+	test.Helper()
+	var fake *fakeAppServer = newFakeAppServer(test)
+	fake.beforeTurnAnswer = []string{windowStarted("turn_1")}
+	fake.turnLines = []string{windowUsage("turn_1"), windowCompleted("turn_1")}
+	if early {
+		fake.beforeTurnAnswer = append(fake.beforeTurnAnswer, windowUsage("turn_1"))
+		fake.turnLines = []string{windowCompleted("turn_1")}
+	}
+	var request agent.SessionRequest = resumeRequest(test)
+	request.Effort = ""
+	var session *CodexSession
+	var ready chan struct{} = make(chan struct{})
+	request.OnTurnByItself = func(running bool) {
+		if running {
+			<-ready
+			var err error
+			_, err = session.SwitchModel(test.Context(), "other")
+			if err != nil {
+				test.Error(err)
+			}
+		}
+	}
+	session = startOn(test, fake, request)
+	close(ready)
+	var turn agent.Turn
+	var err error
+	turn, err = session.Ask("chat", "hello", nil)
+	var status agent.Status = session.Status()
+	if err != nil || status.Model != "other" || status.ContextTokens != 220000 || status.ContextWindow != 0 || turn.ThinkingTokens != 45 {
+		test.Fatalf("got %+v, thinking %d, %v", status, turn.ThinkingTokens, err)
 	}
 }

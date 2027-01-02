@@ -153,7 +153,10 @@ loss or a report with missing, null or nonpositive capacity leaves
 After a switch, capacity stays unknown until Codex answers a turn start
 for the selected model and reports usage. Unsolicited turns cannot confirm
 a switch. A report naming the latest turn still applies after `Ask`
-returns. A newer turn supersedes it.
+returns. A newer turn supersedes it, even if the old start is replayed.
+A report received before the start reply can supply the new capacity
+once the reply confirms its turn ID. Switching during a turn preserves
+its fill and reasoning counts while invalidating its capacity.
 See `TestReviewOtherThread`, `TestReviewUsageMissing`, `TestReviewUsageNull`
 and `TestWindowSwitchAndLoss`.
 
