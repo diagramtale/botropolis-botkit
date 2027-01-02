@@ -98,6 +98,9 @@ func TestWindowSwitchAndLoss(test *testing.T) {
 		test.Fatalf("unexpected start or read failure: %v", err)
 	}
 	checkWindow(test, session, 0)
+	if session.Status().ContextTokens != 0 {
+		test.Fatal("unsolicited old fill survived the switch")
+	}
 	reportWindow(session, recordedThread, `,"modelContextWindow":258400`)
 	checkWindow(test, session, 0)
 	fake.mutex.Lock()
@@ -353,7 +356,7 @@ func TestWindowEarlyUsage(test *testing.T) {
 	}
 }
 
-// TestWindowSwitchBeforeReply preserves the old turn's fill and reasoning.
+// TestWindowSwitchBeforeReply preserves reasoning without exposing the old fill.
 func TestWindowSwitchBeforeReply(test *testing.T) {
 	checkUnboundSwitch(test, true)
 	checkUnboundSwitch(test, false)
@@ -388,7 +391,7 @@ func checkUnboundSwitch(test *testing.T, early bool) {
 	var err error
 	turn, err = session.Ask("chat", "hello", nil)
 	var status agent.Status = session.Status()
-	if err != nil || status.Model != "other" || status.ContextTokens != 220000 || status.ContextWindow != 0 || turn.ThinkingTokens != 45 {
+	if err != nil || status.Model != "other" || status.ContextTokens != 0 || status.ContextWindow != 0 || turn.ThinkingTokens != 45 {
 		test.Fatalf("got %+v, thinking %d, %v", status, turn.ThinkingTokens, err)
 	}
 }
@@ -463,8 +466,42 @@ func TestWindowReasoningTakeover(test *testing.T) {
 		var err error
 		turn, err = session.Ask("chat", "first", nil)
 		var status agent.Status = session.Status()
-		if err != nil || status.Model != "other" || status.ContextTokens != 220000 || status.ContextWindow != 0 || turn.ThinkingTokens != 45 {
+		if err != nil || status.Model != "other" || status.ContextTokens != 0 || status.ContextWindow != 0 || turn.ThinkingTokens != 45 {
 			test.Errorf("before %v got %+v, thinking %d, %v", before, status, turn.ThinkingTokens, err)
+		}
+	}
+}
+
+// TestWindowSwitchFill checks absolute token counts independently of capacity.
+func TestWindowSwitchFill(test *testing.T) {
+	var capacity string
+	for _, capacity = range []string{"", `,"modelContextWindow":null`, `,"modelContextWindow":600000`} {
+		var fake *fakeAppServer = newFakeAppServer(test)
+		var session *CodexSession = startOn(test, fake, resumeRequest(test))
+		session.usageUpdated([]byte(`{"threadId":"` + recordedThread + `","tokenUsage":{"last":{"inputTokens":420000},"modelContextWindow":600000}}`))
+		var err error
+		_, err = session.SwitchModel(test.Context(), "gpt-fake")
+		if err != nil || session.Status().ContextTokens != 420000 || session.Status().ContextWindow != 600000 {
+			test.Fatalf("same model %+v %v", session.Status(), err)
+		}
+		_, err = session.SwitchModel(test.Context(), "other")
+		if err != nil || session.Status().ContextTokens != 0 || session.Status().ContextWindow != 0 {
+			test.Fatalf("real switch %+v %v", session.Status(), err)
+		}
+		fake.mutex.Lock()
+		fake.turnLines = []string{windowCompleted("turn_1")}
+		fake.mutex.Unlock()
+		_, err = session.Ask("chat", "no usage", nil)
+		if err != nil || session.Status().ContextTokens != 0 {
+			test.Fatalf("no measurement %+v %v", session.Status(), err)
+		}
+		session.usageUpdated([]byte(`{"threadId":"` + recordedThread + `","turnId":"turn_1","tokenUsage":{"last":{"inputTokens":410000,"outputTokens":1000}` + capacity + `}}`))
+		var expected int
+		if capacity == `,"modelContextWindow":600000` {
+			expected = 600000
+		}
+		if session.Status().ContextTokens != 411000 || session.Status().ContextWindow != expected {
+			test.Fatalf("fresh usage %+v", session.Status())
 		}
 	}
 }

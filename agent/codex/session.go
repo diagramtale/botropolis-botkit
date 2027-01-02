@@ -638,11 +638,12 @@ func (session *CodexSession) SwitchModel(callContext context.Context, model stri
 	session.mutex.Lock()
 	defer session.mutex.Unlock()
 	if session.status.Model != model {
+		session.status.ContextTokens = 0
 		session.status.ContextWindow = 0
 		if session.asked != nil {
 			session.asked.previousModel = true
 		}
-		// Keep counting the running turn's tokens while its window is unknown.
+		// The previous turn can still report its reasoning while it finishes.
 		if session.asked == nil {
 			session.latestTurn = ""
 		}
@@ -894,6 +895,12 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 		// thread-wide measurement supersedes all earlier candidates.
 		if identifier == "" {
 			clear(asked.pendingUsage)
+			if session.awaitingModel && session.others[session.latestTurn] != nil {
+				// Keep fill only if the reply confirms the running turn.
+				// A report without a turn ID cannot confirm capacity.
+				notice.TokenUsage.ModelContextWindow = nil
+				asked.pendingUsage[session.latestTurn] = &notice
+			}
 		} else if !session.seenTurns[identifier] || identifier == session.latestTurn {
 			asked.pendingUsage[identifier] = &notice
 			if session.awaitingModel || identifier != session.latestTurn {
@@ -909,8 +916,8 @@ func (session *CodexSession) usageUpdated(parameters json.RawMessage) {
 
 // applyUsage records a matching report with the session mutex held.
 func (session *CodexSession) applyUsage(notice *usageNotice) {
-	session.status.ContextTokens = notice.TokenUsage.Last.InputTokens + notice.TokenUsage.Last.OutputTokens
 	if !session.awaitingModel {
+		session.status.ContextTokens = notice.TokenUsage.Last.InputTokens + notice.TokenUsage.Last.OutputTokens
 		session.status.ContextWindow = 0
 		if notice.TokenUsage.ModelContextWindow != nil && *notice.TokenUsage.ModelContextWindow > 0 {
 			session.status.ContextWindow = *notice.TokenUsage.ModelContextWindow
