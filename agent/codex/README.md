@@ -209,13 +209,21 @@ before the background start. For overlapping confirmed turns, a report
 of 45 on A, 57 on B and 63 on A gives A 51 and B 12. B reaching 69
 then raises its estimate to 18. `TestWindowInterleavedTotals` checks
 the step estimates, repeated totals and the following Ask.
+`TestWindowPendingIncrements` checks the same split when the reports
+precede the starts or the reply. The first observation orders the turn
+for context reporting. Each later reasoning increase has its own place
+in the sequence. Once no earlier turn can claim them, adjacent settled
+increments share one cumulative boundary. `TestWindowLateBaseline`
+checks the next turn after a prior total arrives late.
 `TestWindowOverlappingBaseline` checks that a callback delivering the
 increment from 45 to 57 leaves the first 45 available to earlier turns.
 If the callback instead delivered all 57, a late 45 adds nothing and
 the next 63 adds six. `TestWindowImmediateCallback` checks delivery
 order with a second background turn before the reply.
 `TestWindowProvisional` checks that confirming an unnamed increment
-preserves steps taken before the report. `TestWindowOverlappingReplay`
+preserves steps taken before the report. `TestWindowSameOwner` checks
+that a named repeat by the same owner preserves the estimate already
+shown in progress. `TestWindowOverlappingReplay`
 checks that a repeated total after Ask returns leaves the other turn’s
 steps and estimate intact.
 
