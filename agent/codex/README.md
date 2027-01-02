@@ -56,8 +56,10 @@ sign-in, `accounts.go` a launcher's account outside a session.
   starts, and as a failure when it completes `failed` or `declined`.
   `turn/completed` ends it: its text is the last agent message;
   `failed` is failed with the turn's error, `interrupted` failed.
-  `ThinkingTokens` estimates the turn’s share of the cumulative reasoning
-  total confirmed at delivery. Each step records the estimate at that step.
+  `ThinkingTokens` estimates the change in the thread’s cumulative
+  reasoning total during an Ask. Overlapping turns share that total,
+  so the estimate cannot reliably separate their contributions.
+  Each step records the estimate available when it arrives.
   `thread/tokenUsage/updated` also supplies the context reported by `Status`.
   A turn no `Ask` waits for goes to `OnUnaskedTurn`, `OnTurnByItself`
   told as it begins and ends.
@@ -157,86 +159,23 @@ a switch. A report naming the latest turn still applies after `Ask`
 returns. A newer turn supersedes it, even if the old start is replayed.
 A report received before the start reply can supply the new capacity
 once the reply confirms its turn ID. A delayed reply cannot displace
-a newer turn's measurement. Named reasoning counts belong to their
-own turn even when another `Ask` is waiting for its start reply.
-`TestWindowDelayedReply` and `TestWindowReasoningIdentity` cover these
-orderings. `TestWindowLateUsage` protects missing and measured-zero
-counts from a superseded turn's late report while checking that
-the turn still receives its reasoning. `TestWindowUnnamedSwitchFill`
-checks that an unnamed count received during a switch is published only
-if the reply confirms the turn and no newer turn has started.
+a newer turn’s measurement. See `TestWindowDelayedReply`,
+`TestWindowObservationOrder`, `TestWindowFreshSecond` and
+`TestWindowLifetime` for reports before and after binding and completion.
 
-A report that arrives before both start messages keeps its original
-place in the sequence when confirmed. `TestWindowObservationOrder`
-compares the background callback's count, validity and capacity with
-the snapshot after binding. It covers two early reports with either
-start order, replay and unnamed updates. `TestWindowFreshSecond` checks
-that the later requested turn restores capacity on the reply alone,
-with a start notice on either side of the reply, or with repeated usage.
-Both tests also split the two starts across the reply and check reasoning
-in the callback and the following turn.
-The first observation stays with the session across Ask return. A
-background start can confirm an earlier sample even after the reply
-and completion, without changing its order (`TestWindowLifetime`).
-An unnamed update can replace the pending fill while preserving the named turn's reasoning
-and order (`TestWindowUnnamedPending`). `TestWindowUnnamedOrder` checks
-that an unnamed report retains positive capacity outside a model switch.
-`TestWindowDelayedUnnamed` and `TestWindowPendingReplacement` check
-that unrelated IDs cannot hide a thread update and a replacement without
-a reasoning total preserves the previous sample. A replacement keeps the
-turn’s original order. Its freshness depends on when the replacement
-arrived. `TestWindowFreshReplacement` checks reports before and after
-Ask returns, including measured zero and missing capacity.
-`TestWindowUnnamedPrior` checks that a completed turn cannot consume
-a pending turn’s unnamed increment. Completion ends ownership immediately,
-even when Ask has yet to return. An unnamed total between turns advances
-the thread baseline even if a speculative ID never starts. See
-`TestWindowCompletionGap` and `TestWindowUnclaimedTotal`.
-A superseded running turn can still receive its own reasoning without
-replacing the newer context measurement (`TestWindowLateReasoning`).
-The thread's cumulative reasoning total supplies the baseline for each
-new turn, including background turns while a switch is pending.
-`TestWindowReasoningBaseline` and `TestWindowPriorTotal` check the
-background callback and subsequent turns, including a prior total
-reported after a model switch. `TestWindowLateBaseline` covers a prior
-total received after the next turn starts or binds.
+Only the latest measurement and first position of each pending ID
+are needed. Superseded measurements are discarded. Turn IDs stay known
+for the session to reject replay. An unnamed update supersedes pending
+measurements. During a switch it can supply a count when the turn is
+confirmed, but cannot confirm capacity. See `TestWindowUnnamedSwitchFill`,
+`TestWindowUnnamedPending`, `TestWindowUnnamedOrder`,
+`TestWindowDelayedUnnamed` and `TestWindowFreshReplacement`.
 
-`OnUnaskedTurn` runs at completion, even while the start reply is pending.
-The turn and its steps use only confirmed totals available at that time.
-If the background total is 57 and an earlier 45 is confirmed, the estimate
-is 12. If the 45 is still unconfirmed, the estimate is 57. Later binding
-cannot revise the callback or charge the same tokens again. See
-`TestWindowImmediateCallback`, `TestWindowCallbackBaseline` and
-`TestWindowCallbackFailure`. The same rule applies when Ask returns
-before the background start. For overlapping confirmed turns, a report
-of 45 on A, 57 on B and 63 on A gives A 51 and B 12. B reaching 69
-then raises its estimate to 18. `TestWindowInterleavedTotals` checks
-the step estimates, repeated totals and the following Ask.
-`TestWindowPendingIncrements` checks the same split when the reports
-precede the starts or the reply. The first observation orders the turn
-for context reporting. Reasoning increases follow report order, including
-the first increase. A named repeat leaves the first reporter’s steps
-intact (`TestWindowFirstRepeat`). An unnamed estimate without a callback
-can still pass to its confirmed owner (`TestWindowNoReceiver`).
-Once settled, adjacent increments share one cumulative boundary.
-`TestWindowSettledSamples` checks that a delayed start cannot reclaim
-those tokens, even after interleaved reports and late updates.
-A named report can confirm an unnamed increase after a different turn
-takes over context reporting. The increase keeps its original position
-among other reports (`TestWindowConfirmedGap`). A delayed turn retains
-its own share while later settled increments merge into a single range
-(`TestWindowIdleHistory`).
-`TestWindowOverlappingBaseline` checks that a callback delivering the
-increment from 45 to 57 leaves the first 45 available to earlier turns.
-If the callback instead delivered all 57, a late 45 adds nothing and
-the next 63 adds six. `TestWindowImmediateCallback` checks delivery
-order with a second background turn before the reply.
-`TestWindowProvisional` checks that confirming an unnamed increment
-preserves steps taken before the report. `TestWindowSameOwner` checks
-that a named repeat by the same owner preserves the estimate already
-shown in progress. `TestWindowOverlappingReplay`
-checks that a repeated total after Ask returns leaves the other turn’s
-steps and estimate intact.
+The adapter applies the existing reasoning estimate independently of
+window eligibility. `TestWindowLateUsage` checks that an old turn can
+still report reasoning without changing a newer measurement.
+`TestWindowImmediateCallback` checks that background completion is
+delivered immediately, including before the start reply.
 
 A model change clears both `ContextTokens` and `ContextWindow`. Selecting
 the same model preserves both. An old turn can finish reporting reasoning
@@ -251,17 +190,19 @@ session loss, or when the report has neither input nor output counts.
 
 - `TestReviewOtherThread`, `TestReviewUsageMissing`, `TestReviewUsageNull`
   and `TestWindowNonpositive` cover thread identity and invalidation.
-- `TestWindowSwitchAndLoss`, `TestWindowExitBeforeEOF` and `TestWindowReplay`
-  cover model changes, session loss and superseded turns.
+- `TestWindowSwitchAndLoss`, `TestWindowExitBeforeEOF`, `TestWindowReplay`
+  and `TestWindowSupersededTurn` cover model changes, session loss and
+  superseded turns.
 - `TestWindowEarlyUsage`, `TestWindowUsageBeforeStart` and
   `TestWindowPendingInvalidation` cover confirmation and later reports
   without a turn ID that supersede pending measurements.
-- `TestWindowSwitchBeforeReply` and `TestWindowReasoningTakeover` cover
-  old fill suppression and reasoning across a switch before or after confirmation.
+- `TestWindowSwitchBeforeReply` and `TestWindowSwitchAfterUsage` cover
+  old fill suppression across a switch before or after confirmation.
 
 `CodexSession.WindowConfig(ctx)` reads the effective settings for the
 working folder from `config/read` on demand. `WindowConfig.ModelContextWindow`
 and `WindowConfig.ModelAutoCompactTokenLimit` are independent optional
 integers. Nil means unknown. A failed read returns an error. Launcher
 requests can differ from effective settings, and only usage reports
-measure usable capacity. See `TestWindowConfig`.
+measure usable capacity. See `TestWindowConfig`, `TestWindowConfigUnknown`,
+`TestWindowConfigFailure` and `TestWindowUnansweredRead`.
