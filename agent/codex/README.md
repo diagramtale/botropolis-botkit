@@ -56,8 +56,11 @@ sign-in, `accounts.go` a launcher's account outside a session.
   starts, and as a failure when it completes `failed` or `declined`.
   `turn/completed` ends it: its text is the last agent message;
   `failed` is failed with the turn's error, `interrupted` failed.
-  `ThinkingTokens` is the reasoning tokens the turn spent, from
-  `thread/tokenUsage/updated`, which also gives `Status` its context.
+  `ThinkingTokens` estimates the change in the thread’s cumulative
+  reasoning total during an Ask. Overlapping turns share that total,
+  so the estimate cannot reliably separate their contributions.
+  Each step records the estimate available when it arrives.
+  `thread/tokenUsage/updated` also supplies the context reported by `Status`.
   A turn no `Ask` waits for goes to `OnUnaskedTurn`, `OnTurnByItself`
   told as it begins and ends.
 - `Interrupt` is `turn/interrupt`; `Steer` is `turn/steer` into the
@@ -144,3 +147,62 @@ The adapter never grants a pending approval or retries a denial
 `StrictMCP` continues filtering servers. Account operations do not open
 threads. The `TestUnattended` tests exercise both RPCs, conflicting
 settings, lockdown, filtering and restricted effective policies.
+
+## Context window reporting
+
+Only the active thread supplies usage. A successful model change, session
+loss or a report with missing, null or nonpositive capacity leaves
+`Status().ContextWindow` at zero (unknown) until a fresh matching report.
+After a switch, capacity stays unknown until Codex answers a turn start
+for the selected model and reports usage. Unsolicited turns cannot confirm
+a switch. A report naming the latest turn still applies after `Ask`
+returns. A newer turn supersedes it, even if the old start is replayed.
+A report received before the start reply can supply the new capacity
+once the reply confirms its turn ID. A delayed reply cannot displace
+a newer turn’s measurement. See `TestWindowDelayedReply`,
+`TestWindowObservationOrder`, `TestWindowFreshSecond` and
+`TestWindowLifetime` for reports before and after binding and completion.
+
+Only the latest measurement and first position of each pending ID
+are needed. Superseded measurements are discarded. Turn IDs stay known
+for the session to reject replay. An unnamed update supersedes pending
+measurements. During a switch it can supply a count when the turn is
+confirmed, but cannot confirm capacity. See `TestWindowUnnamedSwitchFill`,
+`TestWindowUnnamedPending`, `TestWindowUnnamedOrder`,
+`TestWindowDelayedUnnamed` and `TestWindowFreshReplacement`.
+
+The adapter applies the existing reasoning estimate independently of
+window eligibility. `TestWindowLateUsage` checks that an old turn can
+still report reasoning without changing a newer measurement.
+`TestWindowImmediateCallback` checks that background completion is
+delivered immediately, including before the start reply.
+
+A model change clears both `ContextTokens` and `ContextWindow`. Selecting
+the same model preserves both. An old turn can finish reporting reasoning
+without restoring its fill. A fresh report for the new model supplies
+`ContextTokens` even when capacity is unknown. See `TestWindowSwitchFill`.
+
+Use `status, known := session.StatusWithContextTokens()` to read the count
+and its validity together. The boolean is true for a measured zero, even
+without capacity. It is false before measurement, after a model change or
+session loss, or when the report has neither input nor output counts.
+`TestWindowMeasuredZero` covers these distinctions.
+
+- `TestReviewOtherThread`, `TestReviewUsageMissing`, `TestReviewUsageNull`
+  and `TestWindowNonpositive` cover thread identity and invalidation.
+- `TestWindowSwitchAndLoss`, `TestWindowExitBeforeEOF`, `TestWindowReplay`
+  and `TestWindowSupersededTurn` cover model changes, session loss and
+  superseded turns.
+- `TestWindowEarlyUsage`, `TestWindowUsageBeforeStart` and
+  `TestWindowPendingInvalidation` cover confirmation and later reports
+  without a turn ID that supersede pending measurements.
+- `TestWindowSwitchBeforeReply` and `TestWindowSwitchAfterUsage` cover
+  old fill suppression across a switch before or after confirmation.
+
+`CodexSession.WindowConfig(ctx)` reads the effective settings for the
+working folder from `config/read` on demand. `WindowConfig.ModelContextWindow`
+and `WindowConfig.ModelAutoCompactTokenLimit` are independent optional
+integers. Nil means unknown. A failed read returns an error. Launcher
+requests can differ from effective settings, and only usage reports
+measure usable capacity. See `TestWindowConfig`, `TestWindowConfigUnknown`,
+`TestWindowConfigFailure` and `TestWindowUnansweredRead`.

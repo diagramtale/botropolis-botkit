@@ -241,3 +241,22 @@ func (session *CodexSession) signInCompleted(parameters json.RawMessage) {
 	default:
 	}
 }
+
+// WindowConfig holds the effective Codex settings. Each absent or null
+// setting is independently unknown.
+type WindowConfig struct {
+	ModelContextWindow         *int `json:"model_context_window"`
+	ModelAutoCompactTokenLimit *int `json:"model_auto_compact_token_limit"`
+}
+
+// WindowConfig reads the working folder's limits without changing measured usage.
+func (session *CodexSession) WindowConfig(callContext context.Context) (WindowConfig, error) {
+	var answer struct {
+		Configuration WindowConfig `json:"config"`
+	}
+	var err error = session.link.call(callContext, "config/read", map[string]any{"cwd": session.folder}, &answer)
+	if err != nil {
+		return WindowConfig{}, err
+	}
+	return answer.Configuration, nil
+}

@@ -311,6 +311,7 @@ func TestExactResumeInFlightSwitch(test *testing.T) {
 	var turn agent.Turn
 	select {
 	case turn = <-ended:
+		checkWindow(test, session, 0)
 		if turn.CodexEffort != before || before.Selected != "medium" || fake.requests("turn/start")[0]["effort"] != "medium" || session.EffortSelection().Selected != "xhigh" {
 			test.Fatalf("selection changed: %+v", turn.CodexEffort)
 		}
